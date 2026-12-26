@@ -4,13 +4,17 @@ vodka-loader
 Lanzador con panel de ajustes para vodka. Sustituye al lanzador oficial y a
 jugar.cmd. No usa la red, no se actualiza solo y no envía nada.
 Hecho para vodka v0.9.2.
-Necesita .NET Framework 4.x, que ya viene con Windows 10 y 11.
+Necesita .NET Framework 4.6 o superior, que ya viene con Windows 10 y 11.
 
 
 INSTALAR
 --------
 1. Copia vodka-loader.exe en la carpeta de vodka, junto a vodka.exe.
    En NoHope es la carpeta runtime\.
+   Nota: esta edición es alternativa e independiente de vodka-launcher.exe
+   (no lee launcher-config.json ni sus perfiles). Si quieres compartir tus
+   partidas y caché de shaders con NoHope, define LARP_DATA_DIR y
+   LARP_CACHE_DIR en ajustes.txt y no abras ambos lanzadores a la vez.
 2. Ábrelo con doble clic. Si es la primera vez, te pedirá la carpeta del juego
    (la que tiene game_scarlett_master.exe). Púlsalo en "Elegir carpeta" y Jugar.
 
@@ -141,4 +145,4 @@ consola en esta carpeta y ejecuta:
   C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /codepage:65001 /target:winexe /platform:x64 /optimize+ /r:System.Windows.Forms.dll /r:System.Drawing.dll /out:vodka-loader.exe vodka-loader.cs
 
 SHA-256 del código:
-4633EBE7A67872389148305A0045185A812B35CD73F4B3D57A35A30E664ED009  vodka-loader.cs
+B9166FDD6DEED673EF3921B0D65B4BD858D08D897C033E0CE4A78D01A92CAF8C  vodka-loader.cs

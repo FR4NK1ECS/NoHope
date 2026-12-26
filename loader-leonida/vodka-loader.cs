@@ -130,6 +130,10 @@ static class Program
         WriteLine("vodka-loader: " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
         WriteLine("vodka-loader: " + Quote(VodkaExe) + " " + arguments);
 
+        // Limpia variables gestionadas heredadas para que un entorno padre no contamine el lanzamiento.
+        foreach (string managed in new[] { "LARP_XESS_FG", "LARP_MFG_UNLOCKER", "LARP_DLSS_INT8", "LARP_DLSS_INT8_DIR", "LARP_DLSS_INT8_FG", "LARP_STREAMLINE_DIR", "LARP_FSR_PATH", "LARP_XESS_PATH" })
+            Environment.SetEnvironmentVariable(managed, null);
+
         // Variables solo para este proceso y vodka.exe, que las hereda.
         Set("LARP_DATA_DIR", Path.Combine(Here, "data"));
         Set("LARP_CACHE_DIR", Path.Combine(Here, "cache"));
@@ -138,12 +142,6 @@ static class Program
         if (Exists(@"streamline\sl.interposer.dll")) Set("LARP_STREAMLINE_DIR", Path.Combine(Here, "streamline"));
         if (Exists(@"fsr\amd_fidelityfx_loader_dx12.dll")) Set("LARP_FSR_PATH", Path.Combine(Here, "fsr"));
         if (Exists(@"xess\libxess.dll") || Exists(@"xess\libxess_fg.dll")) Set("LARP_XESS_PATH", Path.Combine(Here, "xess"));
-        // Generación de fotogramas: la de XeSS si settings.ini la pide (como el
-        // lanzador oficial); si no, MFG-Unlocker si está y loader.ini no lo quita.
-        string xessFg = XessFrameGeneration();
-        bool mfg = xessFg == null && options["usar_mfg"] == "1" && Exists(@"mfg\MFGUnlocker.dll");
-        if (xessFg != null) Set("LARP_XESS_FG", xessFg);
-        if (mfg) Set("LARP_MFG_UNLOCKER", Path.Combine(Here, @"mfg\MFGUnlocker.dll"));
 
         // Las de SDL que pone Steam: que no ofrezca su mando virtual, y que vodka
         // decida qué mandos ignora SDL (deja el DualSense a su lector). Sin esto el
@@ -153,10 +151,30 @@ static class Program
 
         ReadSettings(Path.Combine(Here, "ajustes.txt"));
 
-        // DLSS INT8 (RTX 20/30): su carpeta, si ajustes.txt lo pide y no la da.
-        if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("LARP_DLSS_INT8"))
-            && Environment.GetEnvironmentVariable("LARP_DLSS_INT8_DIR") == null && Exists(@"dlss-int8\dlssg_sm86.dll"))
-            Set("LARP_DLSS_INT8_DIR", Path.Combine(Here, "dlss-int8"));
+        // Generación de fotogramas y DLSS INT8: el proxy INT8 y MFG-Unlocker enganchan
+        // NGX y nunca deben cargarse a la vez (environment.rs / streamline.rs).
+        string xessFg = XessFrameGeneration();
+        if (xessFg != null) Set("LARP_XESS_FG", xessFg);
+        string int8Mode = (Environment.GetEnvironmentVariable("LARP_DLSS_INT8") ?? "").Trim();
+        bool int8Active = int8Mode.Length > 0 && !int8Mode.Equals("off", StringComparison.OrdinalIgnoreCase);
+        bool mfg = false;
+        if (int8Active)
+        {
+            if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("LARP_MFG_UNLOCKER")))
+                Set("LARP_MFG_UNLOCKER", null);
+            bool hasInt8 = Exists(@"dlss-int8\dlssg_sm86.dll");
+            if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("LARP_DLSS_INT8_DIR")) && hasInt8)
+                Set("LARP_DLSS_INT8_DIR", Path.Combine(Here, "dlss-int8"));
+            if (xessFg == null && options["usar_mfg"] == "1" && hasInt8
+                && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("LARP_DLSS_INT8_FG")))
+                Set("LARP_DLSS_INT8_FG", "1");
+        }
+        else if (xessFg == null && options["usar_mfg"] == "1" && Exists(@"mfg\MFGUnlocker.dll"))
+        {
+            if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("LARP_MFG_UNLOCKER")))
+                Set("LARP_MFG_UNLOCKER", Path.Combine(Here, @"mfg\MFGUnlocker.dll"));
+            mfg = !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("LARP_MFG_UNLOCKER"));
+        }
 
         if (dryRun)
         {
@@ -175,13 +193,22 @@ static class Program
         psi.StandardOutputEncoding = new UTF8Encoding(false);
         psi.StandardErrorEncoding = new UTF8Encoding(false);
 
-        Process p = Process.Start(psi);
-        p.OutputDataReceived += (s, e) => { if (e.Data != null) WriteLine(e.Data); };
-        p.ErrorDataReceived += (s, e) => { if (e.Data != null) WriteLine(e.Data); };
-        p.BeginOutputReadLine();
-        p.BeginErrorReadLine();
-        p.WaitForExit();
-        int code = p.ExitCode;
+        int code;
+        using (Process p = Process.Start(psi))
+        {
+            if (p == null)
+            {
+                WriteLine("vodka-loader: no se pudo iniciar vodka.exe");
+                log.Dispose();
+                return 1;
+            }
+            p.OutputDataReceived += (s, e) => { if (e.Data != null) WriteLine(e.Data); };
+            p.ErrorDataReceived += (s, e) => { if (e.Data != null) WriteLine(e.Data); };
+            p.BeginOutputReadLine();
+            p.BeginErrorReadLine();
+            p.WaitForExit();
+            code = p.ExitCode;
+        }
         WriteLine("vodka-loader: vodka.exe termino con codigo " + code);
         log.Dispose();
         return code;
@@ -427,6 +454,8 @@ class TextFile
     public static string Ending(string line) { return line.Substring(Body(line).Length); }
     // El texto de una línea tal como se ve (los archivos son UTF-8).
     public static string Show(string line) { return Encoding.UTF8.GetString(Bytes.GetBytes(Body(line))); }
+    // Convierte texto Unicode a los bytes UTF-8 representados en Latin-1 para escribirlo sin corrupción.
+    public static string Raw(string text) { return Bytes.GetString(Encoding.UTF8.GetBytes(text)); }
 
     // El final de línea del archivo; CRLF si aún no tiene ninguno.
     public string Newline
@@ -480,6 +509,7 @@ class AjustesTxt : TextFile
     // vacío borra sus líneas.
     public void Put(string name, string value)
     {
+        string rawValue = Raw(value);
         bool done = false;
         for (int i = Lines.Count - 1; i >= 0; i--)
         {
@@ -488,14 +518,14 @@ class AjustesTxt : TextFile
             else if (!done)
             {
                 string text = Body(Lines[i]);
-                Lines[i] = text.Substring(0, text.IndexOf('=') + 1) + value + Ending(Lines[i]);
+                Lines[i] = text.Substring(0, text.IndexOf('=') + 1) + rawValue + Ending(Lines[i]);
                 done = true;
             }
         }
         if (value == "" || done) return;
         if (Lines.Count == 0) Lines.Add("# vodka: variables LARP_* (NOMBRE=valor, una por linea; # para comentarios)\r\n");
         if (Ending(Lines[Lines.Count - 1]) == "") Lines[Lines.Count - 1] += Newline;
-        Lines.Add(name + "=" + value + Newline);
+        Lines.Add(Raw(name) + "=" + rawValue + Newline);
     }
 }
 
@@ -597,7 +627,7 @@ class SettingsIni : TextFile
         int end = after.IndexOfAny(new[] { ';', '#' });
         if (end < start) end = after.Length;
         int length = after.Substring(start, end - start).TrimEnd().Length;
-        Lines[option.Line] = line.Substring(0, eq + 1) + after.Substring(0, start) + value
+        Lines[option.Line] = line.Substring(0, eq + 1) + after.Substring(0, start) + Raw(value)
             + after.Substring(start + length) + Ending(Lines[option.Line]);
     }
 
@@ -620,7 +650,7 @@ class SettingsIni : TextFile
             string text = Body(Lines[i]).Trim();
             if (text.Length > 0 && text[0] != ';' && text[0] != '#' && text.IndexOf('=') > 0) at = i;
         }
-        Lines.Insert(at + 1, key + " = " + value + nl);
+        Lines.Insert(at + 1, Raw(key) + " = " + Raw(value) + nl);
         foreach (IniOption other in Options) if (other.Line > at) other.Line++;
         Options.Add(new IniOption { Section = section, Key = key, Value = value, Line = at + 1 });
     }
@@ -2660,8 +2690,9 @@ class PanelForm : Form
         string arch = HasNvidia ? Gpu.Architecture(Best.Name) : "", int8 = FieldOf("LARP_DLSS_INT8").Get();
         bool streamline = Program.Exists(@"streamline\sl.interposer.dll"), old = arch == "turing" || arch == "ampere", fast = int8 != "" && int8 != "off";
         bool neural = settings.Has("neural_rendering") && FieldOf("neural_rendering").Get() == "on";
-        unlock = old && streamline && Program.Exists(@"mfg\MFGUnlocker.dll") && (fast || !neural);
-        return streamline && (arch == "ada" || arch == "blackwell") || unlock ? "dlss" : "fsr";
+        bool int8Fg = old && streamline && fast && Program.Exists(@"dlss-int8\dlssg_sm86.dll");
+        unlock = old && streamline && !fast && !neural && Program.Exists(@"mfg\MFGUnlocker.dll");
+        return streamline && (arch == "ada" || arch == "blackwell") || int8Fg || unlock ? "dlss" : "fsr";
     }
 
     // El preajuste que coincide con el panel, sin mirar la generación de fotogramas
@@ -2919,8 +2950,15 @@ class PanelForm : Form
             Verb = "runas", UseShellExecute = true, WorkingDirectory = Program.Here,
         };
         int code;
-        try { using (Process p = Process.Start(start)) { p.WaitForExit(); code = p.ExitCode; } }
-        catch (System.ComponentModel.Win32Exception) { code = 1223; }
+        try
+        {
+            using (Process p = Process.Start(start))
+            {
+                if (p == null) { code = -1; }
+                else { p.WaitForExit(); code = p.ExitCode; }
+            }
+        }
+        catch (System.ComponentModel.Win32Exception e) { code = e.NativeErrorCode == 1223 ? 1223 : (e.NativeErrorCode != 0 ? e.NativeErrorCode : -1); }
         if (code == 1223) MessageBox.Show("Cancelado: Windows no dio permiso de administrador.", Text);
         else if (code != 0) MessageBox.Show("El driver no aceptó el cambio (código " + code + ").", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
         ReadNvidia();
@@ -3001,8 +3039,13 @@ class PanelForm : Form
         {
             Match start = Regex.Match(line, @"^unix time (\d+), process (\d+)");
             if (start.Success)
-                entries.Add(DateTimeOffset.FromUnixTimeSeconds(long.Parse(start.Groups[1].Value)).LocalDateTime.ToString("yyyy-MM-dd HH:mm:ss")
-                    + "  (proceso " + start.Groups[2].Value + ")\r\n");
+            {
+                long unixSeconds;
+                string when = long.TryParse(start.Groups[1].Value, out unixSeconds) && unixSeconds >= 0 && unixSeconds <= 253402300799L
+                    ? DateTimeOffset.FromUnixTimeSeconds(unixSeconds).LocalDateTime.ToString("yyyy-MM-dd HH:mm:ss")
+                    : "unix time " + start.Groups[1].Value;
+                entries.Add(when + "  (proceso " + start.Groups[2].Value + ")\r\n");
+            }
             else if (entries.Count > 0 && line.Trim().Length > 0)
                 entries[entries.Count - 1] += "    " + line.Trim() + "\r\n";
         }
