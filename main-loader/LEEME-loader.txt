@@ -57,7 +57,9 @@ PÁGINAS DEL PANEL
                     / Eliminar), presets de 1 clic NoHope (incluido GPU 12 GB+
                     VRAM con guardia de seguridad >= 11.5 GiB), Test de PC (BETA),
                     precompilar shaders y secciones plegables de controles internos.
-  General           Resolución, idioma, DLSS, Rain Fix, audio estable DualSense,
+  General           Resolución, idioma, DLSS, Correcciones (Sonido más estable,
+                    Corrección del clima dinámico [Beta], Corrección de lluvia
+                    [Beta]), Contenido adquirido (Ultimate Edition, Vice City Pack),
                     comportamiento del cargador, plan de energía Alto Rendimiento
                     (cuando está activo espera al cierre del juego para restaurar
                     tu plan anterior) y tema F9/F10.
@@ -76,4 +78,4 @@ PÁGINAS DEL PANEL
 
 
 SHA-256 del código:
-A6F10AE45E15BCF4A891D6BAC6712C0169A004399036E5A6B2EDAA72FC9024D7  vodka-loader.cs
+26B087691C312609E67739ECE623630F99216DEA2FA914BDA0388CC820E5413E  vodka-loader.cs
