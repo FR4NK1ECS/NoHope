@@ -212,6 +212,14 @@ static class Program
 
         if (detached)
         {
+            // Sin loader que lea su salida, el juego escribe su propio registro.
+            if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("LARP_LOG_FILE")))
+            {
+                string juego = Path.Combine(logs, "juego.log");
+                try { if (File.Exists(juego)) File.Copy(juego, Path.Combine(logs, "juego.previous.log"), true); }
+                catch (IOException) { }
+                Set("LARP_LOG_FILE", juego);
+            }
             WriteHeader("vodka-loader: lanzado en modo independiente (sin esperar; consumo 0 en segundo plano).");
             CloseLog();
             Process pDetached = Process.Start(psi);
@@ -793,8 +801,8 @@ class Opt
             "=Por defecto (auto)", "auto=Automático", "never=Nunca (never)", "always=Siempre (always)"),
         O("Rendimiento", "CPU y micro-tirones", "LARP_QUEUE_COALESCE", "Agrupar envíos de cola GPU", "Experimental (0.9.0): agrupa envíos en la cola GPU para reducir trabajo de CPU en el hilo de envío.", null, No, Yes),
 
-        O("Rendimiento", "Disco, DirectStorage y carga de pistas", "LARP_DSTORAGE_CACHE_GB", "Caché BCPack en disco (GB)", "Por defecto escribe hasta 16 GB en cache\\dstorage. Pon «0» para CERO escrituras en disco (ideal si C: está casi lleno o la caché está en HDD).", Integer,
-            "=Por defecto (16 GB)", "0=0 GB (sin escrituras en disco)", "4=4 GB", "8=8 GB", "16=16 GB"),
+        O("Rendimiento", "Disco, DirectStorage y carga de pistas", "LARP_DSTORAGE_CACHE_GB", "Caché BCPack en disco (GB)", "Datos ya descomprimidos en cache\\dstorage (hasta 16 GB, dejando siempre espacio libre) para que la CPU no los descomprima otra vez. «0» BORRA lo guardado y no escribe más: solo si te falta espacio.", Integer,
+            "=Por defecto (16 GB)", "0=0 GB (borra lo guardado, más CPU)", "4=4 GB", "8=8 GB", "16=16 GB"),
         O("Rendimiento", "Disco, DirectStorage y carga de pistas", "LARP_DSTORAGE_STORE_ZLIB", "Caché Zlib en disco", "En 0.9.0+ viene desactivada porque causaba congelamientos al llenarse. En 0.7/0.8 venía activa. Déjala apagada si el disco tiene poco espacio o es lento.", null,
             "=Por defecto (No)", "0=No", "1=Sí (estilo 0.7/0.8)"),
         O("Rendimiento", "Disco, DirectStorage y carga de pistas", "LARP_DSTORAGE_ZLIB_ROTATE", "Rotación de caché Zlib", "Solo aplica si activas Caché Zlib en disco. «0» detiene nuevas escrituras al llegar al tope y evita congelamientos.", null,
@@ -1291,7 +1299,7 @@ static class LogAnalyzer
             if (prepCount > 0 && (sumPrep / prepCount) > 25.0)
                 sb.AppendLine("- Cuello en CPU (prep_ms alto): prueba LARP_THIN_CAP_16T=1, LARP_IN_WORLD_PIPELINE_WORKERS=1 o 2, y precompila shaders antes de jugar.");
             if (copiesCount > 0 && (sumCopies / copiesCount) > 20.0)
-                sb.AppendLine("- Cuello en streaming/copias: prueba LARP_DSTORAGE_CACHE_GB=0, LARP_INFLATE_CACHE_MB=1536, LARP_DSTORAGE_TOPOLOGY_V2=1 y revisa LARP_DSTORAGE_BARRIER_PRIO=0.");
+                sb.AppendLine("- Cuello en streaming/copias: deja LARP_DSTORAGE_CACHE_GB por defecto y prueba LARP_INFLATE_CACHE_MB=1536, LARP_DSTORAGE_TOPOLOGY_V2=1 y revisa LARP_DSTORAGE_BARRIER_PRIO=0.");
             if (dxgiRemoved > 0)
                 sb.AppendLine("- Caída de GPU (0x887A0005): revisa pestaña NVIDIA (shader heap 1024/2048 MB) y activa LARP_RESIDENCY_IDLE_LOW=1 + LARP_RR_MENU_PLAIN=1.");
             if (nv621 > 0)
@@ -2040,8 +2048,16 @@ class PanelForm : Form
             "LARP_INFLATE_CACHE_MB", "LARP_KEPT_MIPS_MB", "LARP_DSTORAGE_TOPOLOGY_V2", "LARP_DSTORAGE_WORKERS",
             "LARP_STREAM_SPEED_RULE", "LARP_ADAPTIVE_MIP_LIMITS", "LARP_DSTORAGE_BARRIER_PRIO", "LARP_DSTORAGE_SHIELD",
             "LARP_RESIDENCY_IDLE_LOW", "LARP_RR_MENU_PLAIN", "LARP_DLSS_KEEP_SR", "LARP_HOST_RAM_FLOOR_MB",
+            "LARP_RR_PREWARM_SR",
         };
         foreach (string k in perfKeys) SetField(k, "");
+
+        // La caché de disco solo se apaga en el preset del SSD casi lleno: ponerla
+        // a 0 borra lo guardado y obliga a la CPU a descomprimirlo otra vez.
+        // Los límites de hilos son para 14-16 hilos: con más, los quitarían.
+        int hilos = Environment.ProcessorCount;
+        bool hilos16 = hilos >= 14 && hilos <= 16;
+        string cacheRam = SystemHardware.TotalRamGb() >= 23 ? "1536" : "";
 
         if (id == "ssd_lleno_32gb")
         {
@@ -2058,31 +2074,32 @@ class PanelForm : Form
         }
         else if (id == "conduccion_07")
         {
-            SetField("LARP_DSTORAGE_CACHE_GB", "0");
             SetField("LARP_DSTORAGE_STORE_ZLIB", "0");
-            SetField("LARP_INFLATE_CACHE_MB", "1536");
+            SetField("LARP_INFLATE_CACHE_MB", cacheRam);
             SetField("LARP_KEPT_MIPS_MB", "768");
-            SetField("LARP_DSTORAGE_TOPOLOGY_V2", "1");
+            if (hilos16) SetField("LARP_DSTORAGE_TOPOLOGY_V2", "1");
             SetField("LARP_DSTORAGE_BARRIER_PRIO", "0");
             SetField("LARP_DSTORAGE_SHIELD", "0");
             SetField("LARP_STREAM_SPEED_RULE", "soft");
-            SetField("LARP_THIN_CAP_16T", "1");
+            if (hilos16) SetField("LARP_THIN_CAP_16T", "1");
             status.Text = "Preset «Conducción rápida (pistas 0.7/0.8)» cargado: revisa y pulsa Guardar.";
         }
         else if (id == "menos_cpu")
         {
             SetField("consola", "series-s");
-            SetField("LARP_THIN_CAP_16T", "1");
-            SetField("LARP_SUBRENDER_WORKERS", "6");
+            if (hilos16)
+            {
+                SetField("LARP_THIN_CAP_16T", "1");
+                SetField("LARP_SUBRENDER_WORKERS", "6");
+                SetField("LARP_DSTORAGE_TOPOLOGY_V2", "1");
+            }
             SetField("LARP_PIPELINE_WORKERS", "medium");
             SetField("LARP_IN_WORLD_PIPELINE_WORKERS", "1");
             SetField("LARP_FRAME_PACING", "1");
             SetField("LARP_PRESENT_GATE", "1");
             SetField("LARP_REFLEX_CPU_SLEEP", "auto");
             SetField("LARP_QUEUE_COALESCE", "1");
-            SetField("LARP_DSTORAGE_TOPOLOGY_V2", "1");
-            SetField("LARP_DSTORAGE_CACHE_GB", "0");
-            SetField("LARP_INFLATE_CACHE_MB", "1536");
+            SetField("LARP_INFLATE_CACHE_MB", cacheRam);
             status.Text = "Preset «Menos CPU / Sin tirones» cargado (incluye Series S): revisa y pulsa Guardar.";
         }
         else if (id == "ahorro_vram")
