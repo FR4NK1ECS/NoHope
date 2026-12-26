@@ -1,0 +1,79 @@
+NoHope Main Loader (v0.1.0 · Edición Menú GTA VI + Leonida)
+===========================================================
+
+Cargador principal ligero para GTA VI en vodka v0.9.2 que une:
+- La vista visual de Leonida con paleta del menú de GTA VI (fondo obsidiana,
+  acento carmesí, títulos dorados y degradado sunset en botones principales),
+  controles nativos variados (switches deslizantes, steppers < > con barritas
+  y desplegable al clic, sliders horizontales), atenuado automático de opciones
+  dependientes y secciones plegables para mantener cada pantalla limpia.
+- Todas las opciones, presets de 1 clic, perfiles nombrados y herramientas
+  de NoHope (Fase 1 GPU 12 GB+ VRAM validada en VIrage, Test de PC [BETA],
+  aceleración interna D3D12, CPU/hilos, DirectStorage, audio estable, plan de
+  energía Alto Rendimiento, gestor de mods y precompilación de shaders).
+- 100 % offline: sin red, sin actualizaciones automáticas ni dominios externos.
+- Necesita .NET Framework 4.6 o superior (incluido en Windows 10 y 11).
+
+Respaldos conservados sin modificar:
+- loader\          Cargador anterior (0.9.2-opt)
+- loader-leonida\  Edición Leonida de AndyRCC (con parches de estabilidad previos)
+- launcher\        Lanzador Tauri (Rust + TypeScript)
+
+
+INSTALAR Y COMPILAR
+-------------------
+Ejecuta el script incluido para compilar y desplegar en runtime\vodka-loader.exe:
+  powershell -ExecutionPolicy Bypass -File main-loader\build-main-loader.ps1
+
+O compila manualmente con el compilador incluido en Windows:
+  C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /codepage:65001 /target:winexe /platform:x64 /optimize+ /warn:4 /r:System.Windows.Forms.dll /r:System.Drawing.dll /out:..\runtime\vodka-loader.exe vodka-loader.cs
+
+
+DETECCIÓN AUTOMÁTICA DE PARTIDAS Y CACHÉ
+----------------------------------------
+Si junto a vodka-loader.exe existe launcher-config.json (como en NoHope\runtime\),
+el cargador lee automáticamente (solo lectura) tus rutas reales de juego,
+partidas (dataDir) y caché de shaders (cacheDir) salvo que las sobreescribas
+en ruta-juego.txt o en ajustes.txt (LARP_DATA_DIR / LARP_CACHE_DIR).
+
+
+USO Y PARÁMETROS
+----------------
+  vodka-loader.exe                  Abre el panel si abrir_panel_al_iniciar=1
+                                    (por defecto); o lanza directo si está en 0.
+  vodka-loader.exe --jugar          Lanza el juego directo (útil en Steam).
+  vodka-loader.exe --sin-esperar    Lanza vodka.exe y cierra el cargador al instante.
+  vodka-loader.exe --ajustes        Abre siempre el panel (también pulsando Shift).
+  vodka-loader.exe --solo-mostrar   Escribe logs\steam.log sin abrir vodka.exe.
+  vodka-loader.exe <opciones>       Pasa las opciones a vodka.exe tal cual.
+
+
+PÁGINAS DEL PANEL
+-----------------
+  Inicio            Carpeta del juego, Test de PC (BETA) con selector de consola
+                    objetivo (Series S / Series X / PS5 Pro), consolas y calidad
+                    gráfica (postales de Leonida).
+  Rendimiento       Perfiles nombrados (Crear desde fábrica / Cambiar / Renombrar
+                    / Eliminar), presets de 1 clic NoHope (incluido GPU 12 GB+
+                    VRAM con guardia de seguridad >= 11.5 GiB), Test de PC (BETA),
+                    precompilar shaders y secciones plegables de controles internos.
+  General           Resolución, idioma, DLSS, Rain Fix, audio estable DualSense,
+                    comportamiento del cargador, plan de energía Alto Rendimiento
+                    (cuando está activo espera al cierre del juego para restaurar
+                    tu plan anterior) y tema F9/F10.
+  Gráficos          Catálogo completo de [picture] de settings.ini (62 ajustes
+                    del menú F10: reescalador, FG, Reflex, texturas, densidad,
+                    efectos, HDR, cámara, sticks y DLSS 5), visible incluso con
+                    un settings.ini mínimo.
+  Mando y teclado   DualSense (gatillos, hápticos, barra de luz), ratón y teclado.
+  DualSense         Opciones detalladas del mando en settings.ini.
+  Mods              Activa o desactiva .dll y .asi en mods\ (.disabled).
+  Avanzado          Rutas override, DLSS INT8, presupuestos y flags extra.
+  Sin probar        Sección [untested] de settings.ini.
+  NVIDIA            Tamaño de caché de shaders del driver (con UAC solo al escribir).
+  Componentes       Verifica hashes SHA-256 de DLLs locales.
+  Registros         Abre logs\ y muestra últimos cierres de crashes.log.
+
+
+SHA-256 del código:
+5AA14D1677A913CEB33BD0F0390EBB203F34759677930C8F355E4B9064BC7B4B  vodka-loader.cs
