@@ -261,7 +261,7 @@ static class Program
         var psi = new ProcessStartInfo(VodkaExe, arguments);
         psi.WorkingDirectory = Here;
         psi.UseShellExecute = false;
-        psi.CreateNoWindow = !detached;
+        psi.CreateNoWindow = true;   // vodka.exe es subsistema consola: oculta el CMD también en modo independiente (CREATE_NO_WINDOW)
         if (!detached)
         {
             psi.RedirectStandardOutput = true;
