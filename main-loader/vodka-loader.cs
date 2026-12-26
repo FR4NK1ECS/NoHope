@@ -261,10 +261,10 @@ static class Program
             return 0;
         }
 
+        if (mfg) MarkMfgMenuSeen();
+
         SystemTools.PowerPlanGuard powerGuard = options["plan_alto_rendimiento"] == "1" ? SystemTools.PowerPlanGuard.Activate() : null;
         if (powerGuard != null) WriteHeader("NoHope: Plan de energía Alto Rendimiento activado.");
-
-        if (mfg) MarkMfgMenuSeen();
 
         var psi = new ProcessStartInfo(VodkaExe, arguments);
         psi.WorkingDirectory = Here;
@@ -325,9 +325,11 @@ static class Program
 
     static void SendOutputTo(string path, string previous, ProcessStartInfo psi)
     {
+        try { if (File.Exists(path)) File.Copy(path, previous, true); }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
         try
         {
-            if (File.Exists(path)) File.Copy(path, previous, true);
             gameOutput = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete | FileShare.Inheritable);
             SetStdHandle(-11, gameOutput.SafeFileHandle);
             SetStdHandle(-12, gameOutput.SafeFileHandle);
@@ -853,6 +855,14 @@ static class ProfileStore
             if (!LocalKeys.Contains(key)) map[key] = val;
         }
         return map;
+    }
+
+    // Si el perfil guardado ya tiene estos valores.
+    public static bool Holds(string name, IEnumerable<Field> fields)
+    {
+        Dictionary<string, string> map = Load(name);
+        string v;
+        return fields.All(f => LocalKeys.Contains(f.Key) || f.Store == "ruta" || f.Get() == (map.TryGetValue(f.Key, out v) ? v : f.Default));
     }
 
     public static void Rename(string oldName, string newName)
@@ -1612,7 +1622,7 @@ class Opt
             "«Menú GTA VI» aplica el oscuro obsidiana + acento carmesí del menú del juego con títulos dorados. «Leonida» y «NoHope Rojo» siguen disponibles al reabrir el cargador.",
             null, "gta-vi=Menú GTA VI (por defecto)", "leonida=Leonida", "nohope-rojo=NoHope Rojo").In("Comportamiento de NoHope"),
         O("General", "modo_log", "Registro logs\\steam.log",
-            "«Búfer 32 KB» evita cientos de escrituras pequeñas por segundo al SSD mientras juegas.",
+            "«Búfer 32 KB» evita cientos de escrituras pequeñas por segundo al SSD mientras juegas. Si el cargador se cierra al lanzar, el juego escribe logs\\juego.log, siempre completo.",
             null, "buffer=Búfer 32 KB (recomendado)", "minimo=Solo avisos y errores", "completo=Completo (auto-flush)").In("Comportamiento de NoHope"),
 
         // ---- Mando y teclado ----
@@ -5165,19 +5175,27 @@ class PanelForm : Form
         busy = false;
     }
 
-    // «Predeterminado» es siempre el de fábrica: lo que se cambió en él se guarda como
-    // «Perfil 1», «Perfil 2»… antes de pasar a next, como en vodka-launcher.exe. "" si no hay nada.
+    // «Predeterminado» es siempre el de fábrica: lo que se cambió en él se guarda como «Perfil 1»,
+    // «Perfil 2»… antes de pasar a next, salvo que otro perfil ya lo tenga. Como en vodka-launcher.exe.
+    // Devuelve dónde está; "" si no había nada que guardar, y null si no se pudo.
     string KeepEditedDefault(string next)
     {
         if (!string.Equals(activeProfile, ProfileStore.DefaultName, StringComparison.OrdinalIgnoreCase)) return "";
         if (!fields.Any(f => f.Default != null && !ProfileStore.LocalKeys.Contains(f.Key) && f.Store != "ruta" && f.Get() != f.Default)) return "";
+        string same = ProfileStore.ListNames().Skip(1).FirstOrDefault(p => ProfileStore.Holds(p, fields));
+        if (same != null) return same;
         int n = 1;
         while (ProfileStore.Exists("Perfil " + n) || next.Equals("Perfil " + n, StringComparison.OrdinalIgnoreCase)) n++;
-        ProfileStore.Save("Perfil " + n, fields);
+        try { ProfileStore.Save("Perfil " + n, fields); }
+        catch (Exception e)
+        {
+            MessageBox.Show("No se cambia de perfil: no se pudo guardar lo que hay en «" + ProfileStore.DefaultName + "». " + e.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return null;
+        }
         return "Perfil " + n;
     }
 
-    static string KeptNote(string kept) { return kept == "" ? "" : " Lo que tenías puesto está en «" + kept + "»."; }
+    static string KeptNote(string kept) { return kept == "" ? "" : "Lo que tenías está en «" + kept + "». "; }
 
     void CreateProfile()
     {
@@ -5192,6 +5210,7 @@ class PanelForm : Form
         if (err != null) { MessageBox.Show(err, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
         if (ProfileStore.Exists(name)) { MessageBox.Show("Ya existe un perfil llamado «" + name + "».", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
         string kept = KeepEditedDefault(name);
+        if (kept == null) return;
         if (!string.Equals(activeProfile, ProfileStore.DefaultName, StringComparison.OrdinalIgnoreCase))
         {
             if (!Save()) return;
@@ -5209,7 +5228,7 @@ class PanelForm : Form
         }
         PersistActiveProfileKey();
         RefreshProfileUi();
-        Touched("Nuevo perfil «" + activeProfile + "» creado con valores de fábrica." + KeptNote(kept));
+        Touched(KeptNote(kept) + "Nuevo perfil «" + activeProfile + "» de fábrica.");
     }
 
     void SelectProfile(string target)
@@ -5222,6 +5241,7 @@ class PanelForm : Form
             return;
         }
         string kept = KeepEditedDefault(target);
+        if (kept == null) { RefreshProfileUi(); return; }
         if (!string.Equals(activeProfile, ProfileStore.DefaultName, StringComparison.OrdinalIgnoreCase))
         {
             if (!Save()) { RefreshProfileUi(); return; }
@@ -5239,7 +5259,7 @@ class PanelForm : Form
         }
         PersistActiveProfileKey();
         RefreshProfileUi();
-        Touched("Cambiado al perfil: " + activeProfile + "." + KeptNote(kept));
+        Touched(KeptNote(kept) + "Cambiado al perfil: " + activeProfile + ".");
     }
 
     void RenameProfile()
@@ -5969,7 +5989,7 @@ class PanelForm : Form
     void BuildLogs()
     {
         string crashes = Path.Combine(Program.DataDir(), @"7952987A\crashes.log");
-        string intro = "La salida de vodka queda en logs\\steam.log, o en juego.log con «Cerrar cargador al lanzar» (las anteriores, en *.previous.log), y sus cierres en " + crashes + ".";
+        string intro = "La salida de vodka queda en logs\\steam.log, o en juego.log si el cargador se cerró al lanzar (las anteriores, en *.previous.log), y sus cierres en " + crashes + ".";
         Page page = AddPage("Registros", "\uE7C3", intro);
         var text = new TextBox
         {

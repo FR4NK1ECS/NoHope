@@ -2379,8 +2379,7 @@ export default {
   "Opt-in (0% visual loss): packs small uploads into remaining tail space of existing upload arenas to reduce D3D12 staging allocations on CPU (LARP_UPLOAD_TAILS=1).": "Experimental (0 % pérdida visual): aprovecha el espacio final libre de arenas ya creadas para subidas pequeñas y reduce asignaciones D3D12 en CPU (LARP_UPLOAD_TAILS=1).",
   "GPU 12 GB+ preset skipped: GPU VRAM could not be detected yet. Wait a moment or configure values manually in Advanced.": "Perfil GPU 12 GB+ omitido: todavía no se pudo detectar la VRAM de la GPU. Espera un momento o configúralo manualmente en Avanzado.",
   "GPU 12 GB+ preset skipped: detected ~{0} GB VRAM. Use VRAM Saver (8 GB) instead.": "Perfil GPU 12 GB+ omitido: se detectaron ~{0} GB de VRAM. Usa «Ahorro VRAM (8 GB)» en su lugar.",
-  "Preset applied: GPU 12 GB+ VRAM (128 MiB heaps, 1536 MiB texture cache, 256 MiB reserve, async uploads + D3D12 close + steady audio).": "Perfil aplicado: GPU 12 GB+ VRAM (heaps 128 MiB, caché texturas 1536 MiB, reserva 256 MiB, subidas asíncronas + cierre D3D12 + audio estable).",
-  "Preset applied: GPU 16 GB+ VRAM (256 MiB heaps, 2048 MiB texture cache, 256 MiB reserve, async uploads + D3D12 close + steady audio).": "Perfil aplicado: GPU 16 GB+ VRAM (heaps 256 MiB, caché texturas 2048 MiB, reserva 256 MiB, subidas asíncronas + cierre D3D12 + audio estable).",
+  "Preset applied: GPU 12 GB+ VRAM (async uploads + D3D12 close + steady audio).": "Perfil aplicado: GPU 12 GB+ VRAM (subidas asíncronas + cierre D3D12 + audio estable).",
   "New profile \"{0}\" created with default settings.": "Nuevo perfil «{0}» creado con los valores predeterminados.",
   "Switched to profile: {0}": "Cambiado al perfil: {0}",
 } satisfies Record<string, string>

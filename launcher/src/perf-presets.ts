@@ -48,45 +48,40 @@ const factory = {
 /**
  * What the CPU and disk presets ask for on this PC. The thread limits are for
  * 14 to 16 threads: with more they would take threads away, and with 12 or
- * fewer Topology v2 adds readers. Without a known size of RAM or VRAM the
- * game keeps choosing its own.
+ * fewer Topology v2 adds readers. Without a known size of RAM the game keeps
+ * choosing its own.
  *
  * The threads that compile shaders at startup stay on auto: the game fits them
  * to the memory, while "medium" is half of the processor's threads whatever
- * the memory is, which with 16 or more and up to 32 GB is not fewer.
+ * the memory is, which with 16 or more and up to 32 GB is not fewer. So do the
+ * recording threads, which are 8 on 16 threads already.
  *
  * The disk cache stays on: a cap of 0 also erases what is stored.
  */
 function streaming(hardware: Hardware | undefined): Partial<LaunchOptions> {
   const threads = hardware?.logicalCores ?? 0
   const ram = (hardware?.ramBytes ?? 0) / GIB
-  const vram = (hardware?.vramBytes ?? 0) / GIB
   const mid = threads >= 14 && threads <= 16
   return {
     thinCap16t: mid,
-    subrenderWorkers: mid ? 6 : 0,
     dstorageTopologyV2: mid,
     inWorldPipelineWorkers: mid ? 1 : null,
     // Windows reports a little less than what is installed.
-    inflateCacheMb: ram >= 30 ? 2048 : ram >= 23 ? 1024 : null,
-    keptMipsMb: vram >= 11 ? 1024 : null,
+    inflateCacheMb: ram >= 23 ? 2048 : null,
     streamSpeedRule: 'soft',
   }
 }
 
 export function perfPreset(id: PerfPreset, hardware: Hardware | undefined): Partial<LaunchOptions> {
   switch (id) {
-    // For 12 GB or more: the caller checks it.
-    case 'vram-12gb-opt': {
-      const large = (hardware?.vramBytes ?? 0) >= 15 * GIB
+    // For 12 GB or more: the caller checks it. The sizes in video memory and
+    // slReflexSleep stay on auto, which measured better (9828d51).
+    case 'vram-12gb-opt':
       return {
         ...factory, ...streaming(hardware), queueCoalesce: true, closeOnLaunch: true, boostGamePriority: true,
-        slReflexSleep: '1', subrenderWaveBoost: true, subrenderTargetedWake: true,
-        carriers: true, bundleRecordCache: true, asyncClose: true, steadierSound: true,
-        texBlockMb: large ? '256' : '128', keptMipsMb: large ? 2048 : 1536,
-        copyAdmitReserveMb: '256', textureAsyncUpload: true, uploadTails: true,
+        subrenderWaveBoost: true, subrenderTargetedWake: true, carriers: true, bundleRecordCache: true,
+        asyncClose: true, steadierSound: true, textureAsyncUpload: true, uploadTails: true,
       }
-    }
     case 'cpu-disk-opt':
       return { ...factory, ...streaming(hardware), queueCoalesce: true, closeOnLaunch: true, boostGamePriority: true }
     case 'fast-drive-07':

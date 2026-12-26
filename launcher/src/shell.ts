@@ -844,9 +844,7 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
       }
       Object.assign(state.config.launch, perfPreset(id, state.hardware))
       const msg = t({
-        'vram-12gb-opt': state.config.launch.texBlockMb === '256'
-          ? 'Preset applied: GPU 16 GB+ VRAM (256 MiB heaps, 2048 MiB texture cache, 256 MiB reserve, async uploads + D3D12 close + steady audio).'
-          : 'Preset applied: GPU 12 GB+ VRAM (128 MiB heaps, 1536 MiB texture cache, 256 MiB reserve, async uploads + D3D12 close + steady audio).',
+        'vram-12gb-opt': 'Preset applied: GPU 12 GB+ VRAM (async uploads + D3D12 close + steady audio).',
         'cpu-disk-opt': 'Preset applied: Less CPU + Optimized Disk.',
         'fast-drive-07': 'Preset applied: Fast Driving (0.7/0.8 road order).',
         'vram-save': 'Preset applied: VRAM Saver (8 GB).',

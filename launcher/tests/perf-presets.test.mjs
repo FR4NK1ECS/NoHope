@@ -17,8 +17,9 @@ test('the thread limits are for 14 to 16 threads only', () => {
   for (const [threads, limited] of [[8, false], [12, false], [14, true], [16, true], [20, false], [28, false]]) {
     for (const id of ['vram-12gb-opt', 'cpu-disk-opt', 'fast-drive-07']) {
       const launch = perfPreset(id, pc(threads, 31.7, 8))
-      assert.deepEqual([launch.thinCap16t, launch.subrenderWorkers, launch.dstorageTopologyV2, launch.inWorldPipelineWorkers],
-        [limited, limited ? 6 : 0, limited, limited ? 1 : null], `${id} ${threads}`)
+      assert.deepEqual([launch.thinCap16t, launch.dstorageTopologyV2, launch.inWorldPipelineWorkers],
+        [limited, limited, limited ? 1 : null], `${id} ${threads}`)
+      assert.equal(launch.subrenderWorkers, 0, `${id} ${threads}`)
       // "medium" is half of the threads: more than the game's own 6 to 8 from 16 on.
       assert.equal(launch.pipelineWorkers, 'auto', `${id} ${threads}`)
     }
@@ -26,16 +27,12 @@ test('the thread limits are for 14 to 16 threads only', () => {
 })
 
 test('memory is only given away where there is plenty', () => {
-  const chosen = hw => {
-    const { inflateCacheMb, keptMipsMb } = perfPreset('cpu-disk-opt', hw)
-    return [inflateCacheMb, keptMipsMb]
-  }
-  assert.deepEqual(chosen(pc(16, 31.7, 12)), [2048, 1024])
-  assert.deepEqual(chosen(pc(16, 31.2, 8)), [2048, null])
-  assert.deepEqual(chosen(pc(8, 23.7, 4)), [1024, null])
-  assert.deepEqual(chosen(pc(16, 15.7, 8)), [null, null])
-  assert.deepEqual(chosen({ logicalCores: 16, vramBytes: null }), [null, null])
-  assert.deepEqual(chosen(undefined), [null, null])
+  const chosen = hw => perfPreset('cpu-disk-opt', hw).inflateCacheMb
+  assert.equal(chosen(pc(16, 31.7, 12)), 2048)
+  assert.equal(chosen(pc(8, 23.7, 4)), 2048)
+  assert.equal(chosen(pc(16, 15.7, 8)), null)
+  assert.equal(chosen({ logicalCores: 16, vramBytes: null }), null)
+  assert.equal(chosen(undefined), null)
 })
 
 test('each preset replaces the one before it and the reset undoes them all', () => {
@@ -44,13 +41,11 @@ test('each preset replaces the one before it and the reset undoes them all', () 
   assert.deepEqual([reset.closeOnLaunch, reset.boostGamePriority, reset.steadierSound, reset.console], [false, false, false, 'series-s'])
 })
 
-test('the 12 GB preset grows with the card', () => {
-  const chosen = vram => {
-    const { texBlockMb, keptMipsMb, copyAdmitReserveMb } = perfPreset('vram-12gb-opt', pc(16, 31.7, vram))
-    return [texBlockMb, keptMipsMb, copyAdmitReserveMb]
+test('no preset fixes the sizes in video memory or slReflexSleep', () => {
+  for (const id of ids) for (const vram of [8, 11.9, 15.9]) {
+    const { texBlockMb, keptMipsMb, copyAdmitReserveMb, slReflexSleep } = perfPreset(id, pc(16, 31.7, vram))
+    assert.deepEqual([texBlockMb, keptMipsMb, copyAdmitReserveMb, slReflexSleep], ['auto', null, 'auto', 'auto'], id)
   }
-  assert.deepEqual(chosen(11.9), ['128', 1536, '256'])
-  assert.deepEqual(chosen(15.9), ['256', 2048, '256'])
 })
 
 test('every value is one its own control accepts', () => {
