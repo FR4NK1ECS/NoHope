@@ -7,6 +7,7 @@ Lanzador personalizado **100 % local y sin red** (basado en Tauri + Rust + TypeS
 - `launcher/` — Código fuente del launcher **NoHope** (`src/` frontend TypeScript/CSS, `src-tauri/` backend Rust/Win32, `public/brand/` e iconos).
 - `crates/` y `shaders/` — Crates base y shaders de reemplazo requeridos por la compilación del launcher.
 - `loader/` — Código fuente del cargador ligero en C# (`vodka-loader.cs`).
+- `loader-leonida/` — Otra edición del cargador en C#, con temática de Leonida y los perfiles de consola y calidad del lanzador oficial.
 - `scripts/build-nohope.ps1` — Script de compilación y despliegue automático hacia `runtime\vodka-launcher.exe`.
 - `runtime/` *(ignorado por Git)* — Copia local ejecutable en tu PC (`vodka.exe`, `vodka-launcher.exe`, DLLs de DLSS/XeSS/D3D12, `vodka-portable.txt`, `launcher-config.json`).
 
