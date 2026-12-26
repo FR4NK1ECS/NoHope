@@ -62,7 +62,9 @@ PÁGINAS DEL PANEL
                     la caché de disco a 0, que borra lo guardado.
                     «Predeterminado» es siempre el de fábrica: lo que cambies en él
                     se guarda como «Perfil 1» al pasar a otro.
-  General           Resolución, idioma, DLSS, Rain Fix, audio estable DualSense,
+  General           Resolución, idioma, DLSS, Correcciones (Sonido más estable,
+                    Corrección del clima dinámico [Beta], Corrección de lluvia
+                    [Beta]), Contenido adquirido (Ultimate Edition, Vice City Pack),
                     comportamiento del cargador, plan de energía Alto Rendimiento
                     (cuando está activo espera al cierre del juego para restaurar
                     tu plan anterior) y tema F9/F10.
@@ -83,4 +85,4 @@ PÁGINAS DEL PANEL
 
 
 SHA-256 del código:
-916C64BE057AD6BB9910D82E79100AE7D160AE84ACD5EC12DB52E97818EE0D1C  vodka-loader.cs
+4E54F932E10723E55933FCB268DFF4BE1103078194BD6AE5DCB4F2866FFE9B47  vodka-loader.cs

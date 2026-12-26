@@ -62,7 +62,7 @@ static class Program
     {
         "LARP_XESS_FG", "LARP_MFG_UNLOCKER", "LARP_DLSS_INT8", "LARP_DLSS_INT8_DIR", "LARP_DLSS_INT8_FG",
         "LARP_STREAMLINE_DIR", "LARP_FSR_PATH", "LARP_XESS_PATH", "LARP_OVERLAY_THEME",
-        "LARP_AUDIO_BUFFER_MS", "LARP_AUDIO_MMCSS", "LARP_RAIN_FIX",
+        "LARP_AUDIO_BUFFER_MS", "LARP_AUDIO_MMCSS", "LARP_RAIN_FIX", "LARP_OWNED",
     };
 
     [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
@@ -134,6 +134,10 @@ static class Program
             env["LARP_AUDIO_MMCSS"] = "1";
         }
         env["LARP_RAIN_FIX"] = options["rain_fix"] == "0" ? "0" : "1";
+        var owned = new List<string>();
+        if (options["ultimate_edition"] == "1") owned.Add("9PN4LLBR8RCH");
+        if (options["vice_city_pack"] == "1") owned.Add("9PLVSSH8849X");
+        if (owned.Count > 0) env["LARP_OWNED"] = string.Join(",", owned.ToArray());
         if (options["tema_overlay"] == "nohope-rojo") env["LARP_OVERLAY_THEME"] = NoHopeCrimsonOverlayTheme;
         else if (options["tema_overlay"] == "leonida") env["LARP_OVERLAY_THEME"] = "leonida";
 
@@ -705,6 +709,8 @@ static class LoaderIni
         { "plan_alto_rendimiento", "0", "^[01]$" },
         { "audio_estable", "0", "^[01]$" },
         { "rain_fix", "1", "^[01]$" },
+        { "ultimate_edition", "0", "^[01]$" },
+        { "vice_city_pack", "0", "^[01]$" },
         { "tema_overlay", "nohope-rojo", "^(nohope-rojo|leonida|auto)$" },
         { "tema_panel", "gta-vi", "^(gta-vi|leonida|nohope-rojo)$" },
         { "modo_log", "buffer", "^(buffer|completo|minimo)$" },
@@ -765,7 +771,8 @@ static class ProfileStore
     {
         "ruta-juego.txt", "LARP_DATA_DIR", "LARP_CACHE_DIR", "LARP_MODS_DIR",
         "abrir_panel_al_iniciar", "cerrar_al_lanzar", "boost_prioridad", "plan_alto_rendimiento",
-        "audio_estable", "tema_overlay", "tema_panel", "modo_log", "perfil_activo",
+        "audio_estable", "ultimate_edition", "vice_city_pack",
+        "tema_overlay", "tema_panel", "modo_log", "perfil_activo",
     };
 
     public static string Dir { get { return Path.Combine(Program.Here, "perfiles"); } }
@@ -1347,7 +1354,7 @@ class Preset
 
 // Lo que pone cada preset de 1 clic en un PC con esos hilos, esa RAM y esa VRAM (en GB,
 // 0 si no se saben). Lo demás de PanelForm.NoHopeTuningKeys queda de fábrica.
-// La misma tabla que launcher/src/perf-presets.ts.
+// La misma tabla que launcher/src/perf-presets.ts, que no tiene LARP_CARD_HEAP_MB.
 static class NoHopePreset
 {
     public static Dictionary<string, string> Tuning(string id, int threads, double ramGb, double vramGb)
@@ -1355,25 +1362,24 @@ static class NoHopePreset
         var values = new Dictionary<string, string>();
         if (id == "vram-save")
         {
+            values["LARP_CARD_HEAP_MB"] = "32";
             values["LARP_RESIDENCY_IDLE_LOW"] = "1";
             values["LARP_RR_MENU_PLAIN"] = "1";
         }
         if (id != "vram-12gb-opt" && id != "cpu-disk-opt" && id != "fast-drive-07") return values;
 
-        // LARP_PIPELINE_WORKERS se queda en Auto: «medium» es la mitad de los hilos sin mirar la
-        // memoria, y puede ser más que Auto. Y LARP_DSTORAGE_CACHE_GB también: 0 borra lo guardado.
+        // En Auto a propósito: LARP_DSTORAGE_CACHE_GB (0 borra lo guardado; el Test de PC lo pone
+        // si la caché está en un HDD), LARP_PIPELINE_WORKERS («medium» es la mitad de los hilos sin
+        // mirar la memoria, y puede ser más que Auto) y LARP_SUBRENDER_WORKERS (ya son 8 con 16 hilos).
         values["LARP_STREAM_SPEED_RULE"] = "soft";
         if (threads >= 14 && threads <= 16)
         {
             // Con más hilos estos límites se los quitarían al juego.
             values["LARP_THIN_CAP_16T"] = "1";
-            values["LARP_SUBRENDER_WORKERS"] = "6";
             values["LARP_IN_WORLD_PIPELINE_WORKERS"] = "1";
             values["LARP_DSTORAGE_TOPOLOGY_V2"] = "1";
         }
-        // Windows da algo menos de memoria de la instalada.
-        if (ramGb >= 23) values["LARP_INFLATE_CACHE_MB"] = ramGb >= 30 ? "2048" : "1024";
-        if (vramGb >= 11) values["LARP_KEPT_MIPS_MB"] = "1024";
+        if (ramGb >= 23) values["LARP_INFLATE_CACHE_MB"] = "2048";   // 24 GB: Windows da algo menos
 
         if (id == "fast-drive-07")
         {
@@ -1384,13 +1390,11 @@ static class NoHopePreset
         values["LARP_QUEUE_COALESCE"] = "1";
         if (id == "cpu-disk-opt") return values;
 
-        // Para 12 GB o más: lo comprueba quien lo pone.
-        bool is16Plus = vramGb >= 15.0;
-        values["LARP_TEX_BLOCK_MB"] = is16Plus ? "256" : "128";
-        values["LARP_KEPT_MIPS_MB"] = is16Plus ? "2048" : "1536";
-        values["LARP_COPY_ADMIT_RESERVE_MB"] = "256";
-        foreach (string key in new[] { "LARP_TEXTURE_ASYNC_UPLOAD", "LARP_UPLOAD_TAILS", "LARP_SL_REFLEX_SLEEP", "LARP_SUBRENDER_WAVE_BOOST",
-            "LARP_SUBRENDER_TARGETED_WAKE", "LARP_CARRIERS", "LARP_BUNDLE_RECORD_CACHE", "LARP_ASYNC_CLOSE" }) values[key] = "1";
+        // Para 12 GB o más: lo comprueba quien lo pone. Los bloques de texturas, los mips, la reserva de
+        // copias y slReflexSleep, en Auto: medido en VIrage, +FPS, -1.4 GB de VRAM y sin esperas de 16,7 ms.
+        if (vramGb < 15) values["LARP_CARD_HEAP_MB"] = "32";
+        foreach (string key in new[] { "LARP_TEXTURE_ASYNC_UPLOAD", "LARP_UPLOAD_TAILS", "LARP_SUBRENDER_WAVE_BOOST", "LARP_SUBRENDER_TARGETED_WAKE",
+            "LARP_CARRIERS", "LARP_BUNDLE_RECORD_CACHE", "LARP_ASYNC_CLOSE" }) values[key] = "1";
         return values;
     }
 }
@@ -1432,15 +1436,18 @@ class Opt
     public static readonly List<Opt> All = new List<Opt>
     {
         // ---- Rendimiento: GPU 12 GB+ VRAM (Fase 1 · 0 % pérdida visual) ----
+        O("Rendimiento", "LARP_CARD_HEAP_MB", "Tamaño de heap de buffers GPU (Card Heap)",
+            "Tamaño de los heaps de buffers en VRAM. 32 MiB (validado en VIrage) reduce VRAM varada en GPUs de 12 GB junto a Auto en bloques de texturas y mips.",
+            null, "=Auto", "32=32 MiB (recomendado 12 GB)", "64=64 MiB", "128=128 MiB").In("GPU 12 GB+ VRAM (Fase 1 · 0 % pérdida visual)"),
         O("Rendimiento", "LARP_TEX_BLOCK_MB", "Tamaño de bloque de heaps de texturas (D3D12MA)",
-            "Tamaño de los bloques VRAM creados para texturas en streaming. En GPUs de 12 GB, Auto baja a 64 MiB porque Windows reporta ~11 GB; 128 MiB reduce a la mitad las creaciones de heaps al conducir (usa 256 MiB solo en 16 GB+).",
-            null, "=Auto", "64=64 MiB", "128=128 MiB (12 GB+ VRAM)", "256=256 MiB (16 GB+ VRAM)").In("GPU 12 GB+ VRAM (Fase 1 · 0 % pérdida visual)"),
+            "Auto elige 64 MiB en 12 GB (y baja a 32 MiB si quedan < 4 GiB libres) o 128 MiB en > 12 GB útiles. Forzar 128 MiB en 12 GB desperdicia VRAM varada.",
+            null, "=Auto (recomendado)", "64=64 MiB", "128=128 MiB (16 GB+ VRAM)", "256=256 MiB (24 GB+ VRAM)").In("GPU 12 GB+ VRAM (Fase 1 · 0 % pérdida visual)"),
         O("Rendimiento", "LARP_KEPT_MIPS_MB", "Caché de mips de texturas en VRAM (MiB)",
-            "Cuántos MiB de texturas recientes mantiene en VRAM (recomendado: 1024 en 8–10 GB, 1536 en 12 GB+, 2048 en 16 GB+).",
-            @"^[1-9]\d*$", "=Por defecto", "512=512 MiB", "1024=1024 MiB", "1536=1536 MiB (12 GB+)", "2048=2048 MiB (16 GB+)").In("GPU 12 GB+ VRAM (Fase 1 · 0 % pérdida visual)"),
+            "Auto (512 MiB en 12 GB) ahorra ~1 GB de VRAM frente a 1536 MiB y evita spill a RAM con MFG 4x/6x, Series X o 1440p.",
+            @"^[1-9]\d*$", "=Auto (512 MiB recomendado)", "512=512 MiB", "1024=1024 MiB", "1536=1536 MiB", "2048=2048 MiB (16 GB+)").In("GPU 12 GB+ VRAM (Fase 1 · 0 % pérdida visual)"),
         O("Rendimiento", "LARP_COPY_ADMIT_RESERVE_MB", "Reserva de copias en VRAM vs PCIe",
-            "Reemplaza la reserva dinámica que se resta antes de enviar copias de buffers a RAM por PCIe. Solo sube el límite sobre Auto cuando usas DLSS FG, RR, NR o Frame Warp (sin ellos Auto ya reserva 0 MiB); en 12 GB evita 0 MiB si apilas RR + NR + FG 4x.",
-            null, "=Auto", "256=256 MiB (12 GB+ VRAM)", "0=0 MiB (Máx. copias en VRAM — 12–16 GB+)").In("GPU 12 GB+ VRAM (Fase 1 · 0 % pérdida visual)"),
+            "Auto calcula la reserva dinámica según DLSS FG/RR/NR (768 MiB con MFG 4x/6x, hasta 2304 MiB apilado). Fijar cualquier valor manual anula esa reserva dinámica y puede causar spill a RAM.",
+            null, "=Auto (recomendado)", "256=256 MiB (anula reserva)", "0=0 MiB (solo 16 GB+)").In("GPU 12 GB+ VRAM (Fase 1 · 0 % pérdida visual)"),
         O("Rendimiento", "LARP_TEXTURE_ASYNC_UPLOAD", "Subidas asíncronas de texturas privadas",
             "0 % pérdida visual: solapa lotes de subida de texturas privadas con menos barreras COPY_SOURCE redundantes al conducir.",
             null, No, Yes).In("GPU 12 GB+ VRAM (Fase 1 · 0 % pérdida visual)"),
@@ -1450,7 +1457,7 @@ class Opt
 
         // ---- Rendimiento: Aceleración interna D3D12 (0 % pérdida visual) ----
         O("Rendimiento", "LARP_CARRIERS", "Listas D3D12 compartidas (Carriers)",
-            "0 % pérdida visual: comparte listas de comandos D3D12 nativas en un mismo envío para reducir llamadas Reset/Close en CPU cada fotograma.",
+            "0 % pérdida visual: comparte listas de comandos D3D12 nativas en un mismo envío para reducir llamadas Reset/Close en CPU cada fotograma (requiere listas diferidas activas).",
             null, No, Yes).In("Aceleración interna D3D12 (0 % pérdida visual)"),
         O("Rendimiento", "LARP_BUNDLE_RECORD_CACHE", "Caché de bundles de descriptores",
             "0 % pérdida visual: cachea en RAM resoluciones repetidas de descriptores por fotograma para bajar carga de CPU en zonas densas.",
@@ -1458,17 +1465,20 @@ class Opt
         O("Rendimiento", "LARP_ASYNC_CLOSE", "Cierre asíncrono de listas D3D12",
             "0 % pérdida visual: mueve el cierre Close() de listas D3D12 fuera de los hilos de traducción hacia un hilo dedicado (validado en VIrage).",
             null, No, Yes).In("Aceleración interna D3D12 (0 % pérdida visual)"),
-        O("Rendimiento", "LARP_PRELUDE_UPLOADS", "Subidas rápidas en cola gráfica (Prelude)",
-            "Experimental: agrupa subidas pequeñas en la cola gráfica. En pruebas VIrage con CPU limitada rindió peor en modo «all»; déjalo en No salvo pruebas puntuales.",
+        O("Rendimiento", "LARP_PRELUDE_UPLOADS", "Subidas rápidas en cola gráfica (Prelude = 1)",
+            "Experimental: activa el modo ligero «1» (solo copias < 2 MiB en cola gráfica). El modo «all» rindió −9 % en VIrage; déjalo en No salvo pruebas A/B.",
             null, No, Yes).In("Aceleración interna D3D12 (0 % pérdida visual)"),
 
         // ---- Rendimiento: CPU, hilos y sincronización ----
+        O("Rendimiento", "LARP_DEFER_LISTS", "Listas de comandos diferidas (Defer Lists)",
+            "Activado (1) por defecto: habilita traductores paralelos y Carriers. Desactivarlo (0) apaga Carriers y bajó −11 % a −14 % los FPS reales en VIrage sobre 5700X3D.",
+            null, "=Por defecto (1)", "0=Desactivado (−11 a −14 % FPS)", "auto=Auto").In("CPU, hilos y sincronización"),
         O("Rendimiento", "LARP_THIN_CAP_16T", "Limitar traductores de listas en 16 hilos",
-            "Limita los hilos traductores a 6 en CPUs de 14–16 hilos (como Ryzen 7 5700X3D) para evitar saturar el 100 % de la CPU.",
+            "Limita los hilos traductores a 6 en CPUs de 14–16 hilos (como Ryzen 7 5700X3D) para dejar margen a los 8 hilos de grabación sin saturar la CPU.",
             null, No, Yes).In("CPU, hilos y sincronización"),
         O("Rendimiento", "LARP_SUBRENDER_WORKERS", "Hilos de grabación (Subrender)",
-            "Número de hilos de grabación de comandos. 6 es el punto dulce en CPUs de 8 núcleos / 16 hilos.",
-            null, "=Por defecto", "5=5", "6=6 (recomendado 8C/16T)", "7=7", "8=8").In("CPU, hilos y sincronización"),
+            "Número de hilos de grabación de comandos. 8 coincide con el valor nativo del motor en 8C/16T (validado en VIrage; cualquier valor > 5 desactiva el async compute interno del título).",
+            null, "=Por defecto (Auto)", "5=5", "6=6", "7=7", "8=8 (recomendado 8C/16T)").In("CPU, hilos y sincronización"),
         O("Rendimiento", "LARP_PIPELINE_WORKERS", "Hilos de shaders al arranque",
             "Hilos que compilan shaders al iniciar. En Auto se ajustan a la memoria del PC; Bajo, Medio y Alto son un cuarto, la mitad y tres cuartos de los hilos, que pueden ser más.",
             null, "=Auto", "low=Bajo", "medium=Medio", "high=Alto", "max=Máximo").In("CPU, hilos y sincronización"),
@@ -1494,8 +1504,8 @@ class Opt
             "Microsegundos de giro activo antes de dormir (0–200 µs; el motor acota a 200). Valores bajos ahorran CPU y calor.",
             @"^(0|[1-9]\d?|1\d{2}|200)$", "=Por defecto", "0=0 µs", "10=10 µs", "25=25 µs", "50=50 µs", "100=100 µs", "200=200 µs").In("CPU, hilos y sincronización"),
         O("Rendimiento", "LARP_SL_REFLEX_SLEEP", "Streamline Reflex Sleep (con DLSS FG)",
-            "Fuerza slReflexSleep (1) con MFG 3x/4x para estabilizar el ritmo de cuadros y bajar latencia.",
-            null, "=Auto", "1=Activado (recomendado con FG)", "0=Desactivado").In("CPU, hilos y sincronización"),
+            "Auto omite slReflexSleep cuando MFG-Unlocker está activo (evitó bloqueos de 16.7 ms en VIrage). Usa «1» solo si pruebas DLSS FG nativo sin unlocker.",
+            null, "=Auto (recomendado con MFG)", "1=Forzar (solo FG nativo)", "0=Desactivado").In("CPU, hilos y sincronización"),
         O("Rendimiento", "LARP_REFLEX_CPU_SLEEP", "Modo de espera CPU de Reflex",
             "Controla cuándo duerme la CPU en el bucle de Reflex.",
             null, "=Auto", "never=Nunca", "always=Siempre").In("CPU, hilos y sincronización"),
@@ -1507,9 +1517,9 @@ class Opt
         O("Rendimiento", "LARP_DSTORAGE_TOPOLOGY_V2", "Topología DirectStorage V2",
             "Limita los lectores primarios de DirectStorage en CPUs de 14–16 hilos para reducir contención con el render.",
             null, No, Yes).In("Disco, DirectStorage y streaming"),
-        O("Rendimiento", "LARP_DSTORAGE_CACHE_GB", "Caché de DirectStorage en disco (GB)",
-            "Datos ya descomprimidos en cache\\dstorage (hasta 16 GB, dejando siempre espacio libre) para las próximas visitas. «0» BORRA lo guardado y no escribe más: solo si te falta espacio.",
-            Integer, "=Por defecto", "0=0 GB (borra lo guardado)", "2=2 GB", "4=4 GB", "8=8 GB", "16=16 GB").In("Disco, DirectStorage y streaming"),
+        O("Rendimiento", "LARP_DSTORAGE_CACHE_GB", "Caché BCPack de DirectStorage en disco (GB)",
+            "Auto (16 GB) es óptimo en SSD y persiste entre sesiones (respeta 10 % libre en disco). Usa 0 si tu caché está en HDD para evitar tirones de I/O (aviso: arrancar con 0 vacía data.bin).",
+            Integer, "=Auto (16 GB · óptimo SSD)", "0=0 GB (recomendado en HDD)", "2=2 GB", "4=4 GB", "8=8 GB", "16=16 GB").In("Disco, DirectStorage y streaming"),
         O("Rendimiento", "LARP_DSTORAGE_WORKERS", "Hilos lectores de DirectStorage",
             "Número explícito de hilos de lectura DirectStorage (1–16).",
             @"^([1-9]|1[0-6])$", "=Por defecto", "1=1", "2=2", "4=4", "6=6", "8=8").In("Disco, DirectStorage y streaming"),
@@ -1557,10 +1567,6 @@ class Opt
             "=Automático", "M=M", "L=L", "K=K", "J=J").In("Juego y pantalla"),
         O("General", "usar_mfg", "Usar MFG-Unlocker si está", "Generación de fotogramas DLSS de 2x a 4x en RTX 20/30/40 con mfg\\MFGUnlocker.dll. Las RTX 50 no lo necesitan.", null,
             "1=Sí", "0=No").In("Juego y pantalla"),
-        O("General", "rain_fix", "Arreglo de lluvia (Rain Fix)", "Restaura la lluvia en modo libre (LARP_RAIN_FIX=1). Activado por defecto en NoHope.", null, "1=Sí", "0=No").In("Juego y pantalla"),
-        O("General", "audio_estable", "Audio estable (evita distorsión DualSense)",
-            "Activa búfer de audio de 150 ms y prioridad MMCSS (LARP_AUDIO_BUFFER_MS=150 + LARP_AUDIO_MMCSS=1). Elimina el sonido robótico del altavoz del DualSense bajo carga de CPU sin coste de FPS.",
-            null, "0=No", "1=Sí (recomendado)").In("Juego y pantalla"),
         O("General", "LARP_PERF_OVERLAY", "Overlay de rendimiento", "FPS, tiempo de fotograma y VRAM en pantalla. F9 lo cambia durante la partida.", null,
             No, "mini=Simple", "1=Completo").In("Juego y pantalla").NowIn("perf_overlay"),
         O("General", "LARP_HIDE_PIPELINE_BANNER", "Ocultar la barra «Compiling pipelines»", "Oculta la barra de progreso; la compilación sigue en segundo plano.", null, No, Yes).In("Juego y pantalla"),
@@ -1569,6 +1575,23 @@ class Opt
         O("General", "LARP_VSYNC", "VSync", "Sincroniza cada imagen con el refresco de la pantalla.", null, No, Yes).In("Juego y pantalla"),
         O("General", "LARP_DISPLAY", "Pantalla del juego", "En qué monitor se abre el juego.", null, "=La última que usó", "primary=La principal").In("Juego y pantalla"),
         O("General", "LARP_NO_LETTERBOX", "Quitar las bandas negras", "Quita las bandas negras de las escenas. Solo con el ejecutable 1.0.2.1 del juego.", null, No, Yes).In("Juego y pantalla"),
+
+        O("General", "audio_estable", "Sonido más estable",
+            "Activa búfer de audio de 150 ms y prioridad MMCSS (LARP_AUDIO_BUFFER_MS=150 + LARP_AUDIO_MMCSS=1). Elimina el sonido robótico del altavoz del DualSense bajo carga de CPU sin coste de FPS.",
+            null, "0=No", "1=Sí (recomendado)").In("Correcciones"),
+        O("General", "LARP_WEATHER_FIX", "Corrección del clima dinámico",
+            "Corrige climas atascados y el avance del clima dinámico (LARP_WEATHER_FIX=1). Experimental.",
+            null, No, Yes).In("Correcciones"),
+        O("General", "rain_fix", "Corrección de lluvia",
+            "Restaura la lluvia en modo libre (LARP_RAIN_FIX=1). Activado por defecto en NoHope.",
+            null, "1=Sí", "0=No").In("Correcciones"),
+
+        O("General", "ultimate_edition", "Ultimate Edition",
+            "Habilita el contenido adicional de Ultimate Edition (LARP_OWNED: 9PN4LLBR8RCH) si lo tienes adquirido en tu cuenta.",
+            null, "0=No", "1=Sí").In("Contenido adquirido"),
+        O("General", "vice_city_pack", "Vice City Pack",
+            "Habilita el contenido adicional de Vice City Pack (LARP_OWNED: 9PLVSSH8849X) si lo tienes adquirido en tu cuenta.",
+            null, "0=No", "1=Sí").In("Contenido adquirido"),
 
         O("General", "abrir_panel_al_iniciar", "Abrir este panel al ejecutar el cargador",
             "Sí: al abrir vodka-loader.exe verás primero este panel. No: lanza el juego directo (útil para Steam; siempre puedes forzar el panel con Shift o --ajustes).",
@@ -1642,7 +1665,6 @@ class Opt
             "=Por defecto (150)", "100=100 nits", "150=150 nits", "200=200 nits", "250=250 nits", "300=300 nits", "400=400 nits").NowIn("hdr_paper_white"),
         O("Avanzado", "LARP_HDR_MAX_NITS", "HDR: brillo máximo (nits)", "De 200 a 10000. Sin poner, el que dice el monitor. Solo con HDR.", Integer,
             "=Por defecto", "400=400 nits", "600=600 nits", "800=800 nits", "1000=1000 nits", "1500=1500 nits", "2000=2000 nits"),
-        O("Avanzado", "LARP_WEATHER_FIX", "Arreglo del tiempo (experimental)", "Corrige climas atascados y el avance de las estaciones.", null, No, Yes),
         O("Avanzado", "LARP_NO_MODS", "Cargar mods", "Los .dll y .asi de la carpeta mods\\ junto a vodka.exe. Tienen acceso total al PC.", null, "=Sí", "1=No"),
     };
 }
@@ -3686,6 +3708,44 @@ static class PcAnalyzer
     [DllImport("kernel32.dll", SetLastError = true)]
     static extern bool GlobalMemoryStatusEx(ref MemoryStatusEx buffer);
 
+    [StructLayout(LayoutKind.Sequential)]
+    struct StoragePropertyQuery { public int PropertyId; public int QueryType; public byte AdditionalParameters; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct DeviceSeekPenaltyDescriptor { public uint Version; public uint Size; [MarshalAs(UnmanagedType.U1)] public bool IncursSeekPenalty; }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern IntPtr CreateFile(string name, uint access, uint share, IntPtr sec, uint disp, uint flags, IntPtr tmpl);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool DeviceIoControl(IntPtr h, uint code, ref StoragePropertyQuery inp, int inSize, out DeviceSeekPenaltyDescriptor outp, int outSize, out int ret, IntPtr ov);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool CloseHandle(IntPtr h);
+
+    public static bool? TryDetectHdd(string path)
+    {
+        try
+        {
+            if (string.IsNullOrEmpty(path)) return null;
+            string root = Path.GetPathRoot(path);
+            if (string.IsNullOrEmpty(root) || root.Length < 2 || root[1] != ':' || !char.IsLetter(root[0])) return null;
+            IntPtr h = CreateFile(@"\\.\" + char.ToUpperInvariant(root[0]) + ":", 0, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
+            if (h == IntPtr.Zero || h == new IntPtr(-1)) return null;
+            try
+            {
+                var q = new StoragePropertyQuery { PropertyId = 7, QueryType = 0, AdditionalParameters = 0 };
+                DeviceSeekPenaltyDescriptor d;
+                int ret;
+                bool ok = DeviceIoControl(h, 0x2D1400u, ref q, Marshal.SizeOf(typeof(StoragePropertyQuery)), out d, Marshal.SizeOf(typeof(DeviceSeekPenaltyDescriptor)), out ret, IntPtr.Zero);
+                if (ok && ret >= 9 && d.Version > 0 && d.Size >= 9) return d.IncursSeekPenalty;
+            }
+            finally { CloseHandle(h); }
+        }
+        catch { }
+        return null;
+    }
+
     public class Report
     {
         public string CpuName = "Desconocido", CpuTier = "Medio";
@@ -3697,6 +3757,8 @@ static class PcAnalyzer
         public double RamTotalGb, RamAvailGb;
         public string DiskTier = "SSD", DiskDetail = "";
         public double DiskReadMbSec;
+        public string CacheDiskTier = "", CacheDriveLabel = "";
+        public bool CacheDiskKnown, CacheOnHdd;
         public int ScreenW, ScreenH, ScreenHz;
 
         // Recomendación generada según el perfil de consola elegido
@@ -3706,6 +3768,7 @@ static class PcAnalyzer
         public string RecConsole = "series-s";
         public string RecPresetId = "factory-perf";
         public string RecPresetLabel = "Estándar 0.9.2";
+        public string RecDstorageCacheGb = null;
         public string RecUpscaler = "default";
         public string RecUpscalerMode = "quality";
         public string RecFrameGen = "2x";
@@ -3749,7 +3812,7 @@ static class PcAnalyzer
         return "CPU (" + Environment.ProcessorCount + " hilos)";
     }
 
-    public static void ReadRam(out double totalGb, out double availGb)
+    static void ReadRam(out double totalGb, out double availGb)
     {
         totalGb = 0; availGb = 0;
         try
@@ -3762,6 +3825,13 @@ static class PcAnalyzer
             }
         }
         catch { }
+    }
+
+    public static double ReadRamTotalGb()
+    {
+        double total, avail;
+        ReadRam(out total, out avail);
+        return total;
     }
 
     static int diskProbePass;
@@ -3907,12 +3977,31 @@ static class PcAnalyzer
         else r.CpuTier = "Básico";
 
         if (isCancelled != null && isCancelled()) return r;
-        progress(82, "Probando velocidad de lectura del disco…");
+        progress(82, "Probando velocidad y tipo de disco (juego y caché)…");
         r.DiskReadMbSec = RunDiskProbe(gameDir, cacheDir, isCancelled, out r.DiskDetail);
-        if (r.DiskReadMbSec >= 900) r.DiskTier = "NVMe / SSD rápido";
+        string gameProbePath = !string.IsNullOrEmpty(gameDir) ? gameDir : (!string.IsNullOrEmpty(cacheDir) ? cacheDir : Program.Here);
+        bool? gameHdd = TryDetectHdd(gameProbePath);
+        if (gameHdd == true) r.DiskTier = "Disco mecánico / HDD";
+        else if (gameHdd == false) r.DiskTier = r.DiskReadMbSec >= 900 ? "NVMe / SSD rápido" : "SSD SATA / NVMe";
+        else if (r.DiskReadMbSec >= 900) r.DiskTier = "NVMe / SSD rápido";
         else if (r.DiskReadMbSec >= 240) r.DiskTier = "SSD SATA / NVMe";
         else if (r.DiskReadMbSec > 0) r.DiskTier = "Disco lento / HDD";
         else r.DiskTier = "No medido";
+
+        string cachePath = !string.IsNullOrEmpty(cacheDir) ? cacheDir : Program.Here;
+        try { r.CacheDriveLabel = (Path.GetPathRoot(cachePath) ?? "").TrimEnd('\\'); } catch { r.CacheDriveLabel = ""; }
+        bool? cacheHdd = TryDetectHdd(cachePath);
+        if (cacheHdd.HasValue)
+        {
+            r.CacheDiskKnown = true;
+            r.CacheOnHdd = cacheHdd.Value;
+            r.CacheDiskTier = cacheHdd.Value ? "HDD (mecánico)" : "SSD";
+        }
+        else if (r.CacheDriveLabel != "" && r.DiskDetail.StartsWith(r.CacheDriveLabel, StringComparison.OrdinalIgnoreCase) && r.DiskReadMbSec > 0 && r.DiskReadMbSec < 220)
+        {
+            r.CacheOnHdd = true;
+            r.CacheDiskTier = "Disco lento / HDD";
+        }
 
         if (isCancelled != null && isCancelled()) return r;
         progress(95, "Calculando configuración para " + ConsoleLabel(targetConsole) + "…");
@@ -3928,6 +4017,7 @@ static class PcAnalyzer
         string target = targetConsole == Ps5Pro.Id ? Ps5Pro.Id : targetConsole == "series-x" ? "series-x" : "series-s";
         r.TargetConsole = target;
         r.RecConsole = target;
+        r.RecDstorageCacheGb = null;
         r.RecDrawScale = "default";
         r.RecCrowdDensity = "default";
         r.RecTrafficDensity = "default";
@@ -3958,14 +4048,15 @@ static class PcAnalyzer
         if (r.VramGb >= 11.5 && r.RamTotalGb >= 23.0)   // 24 GB instalados
         {
             r.RecPresetId = "vram-12gb-opt";
-            r.RecPresetLabel = r.VramGb >= 15.0 ? "GPU 16 GB+ VRAM (0 % pérdida)" : "GPU 12 GB+ VRAM (0 % pérdida)";
+            r.RecPresetLabel = r.VramGb >= 15.0 ? "GPU 16 GB+ VRAM · SSD (0 % pérdida)" : "GPU 12 GB+ VRAM · SSD (0 % pérdida)";
             r.RecSteadierSound = "1";
+            string heapNote = r.VramGb >= 15.0 ? "heaps Auto" : "heaps 32 MiB";
             if (isPro)
-                r.Notes.Add("PS5 Pro + Fase 1 (reserva 256 MiB): aprovecha tus " + r.VramGb.ToString("0.0") + " GB de VRAM sin sacrificar calidad visual ni desbordar PCIe.");
+                r.Notes.Add("PS5 Pro + Fase 1 optimizada (" + heapNote + ", reserva/mips/Reflex Auto): ahorra ~1.4 GB de VRAM sin pérdida visual.");
             else if (isX)
-                r.Notes.Add("Series X + Fase 1: mayor detalle visual con heaps D3D12MA optimizados y audio estable DualSense.");
+                r.Notes.Add("Series X + Fase 1 optimizada: mayor detalle visual con " + heapNote + ", reserva dinámica Auto y audio estable DualSense.");
             else
-                r.Notes.Add("Series S + Fase 1: combinación ganadora en VIrage para máximos FPS reales estables (0 % pérdida visual).");
+                r.Notes.Add("Series S + Fase 1 optimizada: combinación ganadora en VIrage (+FPS reales, −1.4 GB VRAM, 0 % pérdida visual).");
             if (r.CpuThreads <= 16 && (isX || isPro))
                 r.Notes.Add("Con " + r.CpuThreads + " hilos de CPU, " + ConsoleLabel(target) + " exige más a la CPU en conducción rápida que Series S; Fase 1 ayuda a suavizar los mínimos.");
         }
@@ -4086,7 +4177,18 @@ static class PcAnalyzer
 
         r.RecFrameRate = r.ScreenHz >= 100 ? "120" : "60";
 
-        if (r.DiskReadMbSec > 0 && r.DiskReadMbSec < 240)
+        if (r.CacheOnHdd)
+        {
+            r.RecDstorageCacheGb = "0";
+            r.Notes.Add("Caché en HDD detectada (" + r.CacheDriveLabel + "): se fija LARP_DSTORAGE_CACHE_GB=0 para evitar tirones de lectura/escritura al conducir.");
+        }
+        else if (r.RecPresetId == "vram-12gb-opt")
+        {
+            r.RecDstorageCacheGb = "";
+            if (r.CacheDiskKnown)
+                r.Notes.Add("Caché en SSD (" + r.CacheDriveLabel + "): BCPack en disco queda en Auto (16 GB) para acelerar cargas entre sesiones.");
+        }
+        if (r.DiskReadMbSec > 0 && r.DiskReadMbSec < 240 && !r.CacheOnHdd)
             r.Notes.Add("Lectura de disco moderada/lenta: evita mover la carpeta del juego a un HDD y mantén caché Zlib en RAM.");
 
         r.Summary = (r.VramWarning ? "⚠ " : "") + ConsoleLabel(target)
@@ -4264,6 +4366,12 @@ class PcTestForm : Form
         sb.AppendLine("  GPU:      " + report.GpuName + (report.VramGb > 0 ? " (" + report.VramGb.ToString("0.0") + " GB VRAM)" : ""));
         sb.AppendLine("  RAM:      " + report.RamTotalGb.ToString("0.0") + " GB total (" + report.RamAvailGb.ToString("0.0") + " GB disponibles)");
         sb.AppendLine("  Disco:    " + report.DiskTier + (report.DiskReadMbSec > 0 ? " (~" + report.DiskReadMbSec.ToString("0") + " MB/s lectura; caché de Windows puede influir)" : "") + (report.DiskDetail != "" ? " [" + report.DiskDetail + "]" : ""));
+        if (report.CacheDiskTier != "")
+        {
+            bool bcpackZero = report.RecDstorageCacheGb == "0";
+            string cacheHint = bcpackZero ? " → BCPack 0 GB (anti-tirones HDD)" : " → BCPack Auto (16 GB SSD)";
+            sb.AppendLine("  Caché:    " + report.CacheDiskTier + (report.CacheDriveLabel != "" ? " [" + report.CacheDriveLabel + "]" : "") + cacheHint);
+        }
         sb.AppendLine("  Monitor:  " + report.ScreenW + "×" + report.ScreenH + " @ " + report.ScreenHz + " Hz");
         sb.AppendLine();
         sb.AppendLine("CONFIGURACIÓN RECOMENDADA PARA " + PcAnalyzer.ConsoleLabel(report.TargetConsole).ToUpperInvariant() + " (BETA)");
@@ -4881,9 +4989,9 @@ class PanelForm : Form
 
     static readonly string[] NoHopeTuningKeys =
     {
-        "LARP_TEX_BLOCK_MB", "LARP_KEPT_MIPS_MB", "LARP_COPY_ADMIT_RESERVE_MB", "LARP_TEXTURE_ASYNC_UPLOAD", "LARP_UPLOAD_TAILS",
+        "LARP_CARD_HEAP_MB", "LARP_TEX_BLOCK_MB", "LARP_KEPT_MIPS_MB", "LARP_COPY_ADMIT_RESERVE_MB", "LARP_TEXTURE_ASYNC_UPLOAD", "LARP_UPLOAD_TAILS",
         "LARP_CARRIERS", "LARP_BUNDLE_RECORD_CACHE", "LARP_ASYNC_CLOSE", "LARP_PRELUDE_UPLOADS",
-        "LARP_THIN_CAP_16T", "LARP_SUBRENDER_WORKERS", "LARP_PIPELINE_WORKERS", "LARP_IN_WORLD_PIPELINE_WORKERS",
+        "LARP_DEFER_LISTS", "LARP_THIN_CAP_16T", "LARP_SUBRENDER_WORKERS", "LARP_PIPELINE_WORKERS", "LARP_IN_WORLD_PIPELINE_WORKERS",
         "LARP_QUEUE_COALESCE", "LARP_SUBRENDER_WAVE_BOOST", "LARP_SUBRENDER_TARGETED_WAKE", "LARP_SUBRENDER_SKIP_YIELD",
         "LARP_THIN_ADAPTIVE_SHED", "LARP_THIN_SPIN_US", "LARP_SL_REFLEX_SLEEP", "LARP_REFLEX_CPU_SLEEP", "LARP_PRESENT_GATE",
         "LARP_DSTORAGE_TOPOLOGY_V2", "LARP_DSTORAGE_CACHE_GB", "LARP_DSTORAGE_WORKERS", "LARP_INFLATE_CACHE_MB",
@@ -4914,7 +5022,7 @@ class PanelForm : Form
         });
 
         // Fila 2: Presets de 1 clic NoHope (el seleccionado se resalta con degradado naranja-rosa)
-        LeoButton p12gb = Btn("GPU 12 GB+ VRAM (0 % pérdida)", 242, delegate { ApplyNoHopePreset("vram-12gb-opt"); });
+        LeoButton p12gb = Btn("GPU 12 GB+ VRAM (SSD · 0 % pérdida)", 278, delegate { ApplyNoHopePreset("vram-12gb-opt"); });
         LeoButton pCpu = Btn("Menos CPU + Disco", 160, delegate { ApplyNoHopePreset("cpu-disk-opt"); });
         LeoButton pFast = Btn("Conducción rápida (0.7 / 0.8)", 216, delegate { ApplyNoHopePreset("fast-drive-07"); });
         LeoButton pVram8 = Btn("Ahorro VRAM (8 GB)", 152, delegate { ApplyNoHopePreset("vram-save"); });
@@ -4967,9 +5075,7 @@ class PanelForm : Form
 
     Dictionary<string, string> PresetTuning(string id)
     {
-        double ram, free;
-        PcAnalyzer.ReadRam(out ram, out free);
-        return NoHopePreset.Tuning(id, Environment.ProcessorCount, ram, Best == null ? 0 : Best.VramGb);
+        return NoHopePreset.Tuning(id, Environment.ProcessorCount, PcAnalyzer.ReadRamTotalGb(), Best == null ? 0 : Best.VramGb);
     }
 
     string DetectNoHopePreset() { return noHopePresetBtns.Keys.FirstOrDefault(id => MatchesPresetMap(PresetTuning(id))) ?? ""; }
@@ -5223,9 +5329,7 @@ class PanelForm : Form
         SetFieldIfExists("cerrar_al_lanzar", launch);
         SetFieldIfExists("boost_prioridad", launch);
 
-        string msg = id == "vram-12gb-opt" ? (vramGb >= 15.0
-                ? "Perfil GPU 16 GB+ VRAM puesto (heaps 256 MiB, caché 2048 MiB, reserva 256 MiB, cierre D3D12 + audio estable)."
-                : "Perfil GPU 12 GB+ VRAM puesto (heaps 128 MiB, caché 1536 MiB, reserva 256 MiB, cierre D3D12 + audio estable).")
+        string msg = id == "vram-12gb-opt" ? "Perfil GPU 12 GB+ VRAM (SSD) puesto según tu PC, con audio estable."
             : id == "cpu-disk-opt" ? "Perfil Menos CPU + Disco puesto según tu PC."
             : id == "fast-drive-07" ? "Perfil Conducción rápida (orden 0.7/0.8) puesto."
             : id == "vram-save" ? "Perfil Ahorro VRAM (8 GB) puesto."
@@ -5247,6 +5351,7 @@ class PanelForm : Form
     {
         ApplyNoHopePreset(rec.RecPresetId);
         busy = true;
+        if (rec.RecDstorageCacheGb != null) SetFieldIfExists("LARP_DSTORAGE_CACHE_GB", rec.RecDstorageCacheGb);
         SetConsole(rec.RecConsole);
         SetFieldIfExists("upscaler", rec.RecUpscaler);
         SetFieldIfExists("upscaler_mode", rec.RecUpscalerMode);
@@ -5406,7 +5511,10 @@ class PanelForm : Form
     static string BadgeForKey(string key)
     {
         if (key.Equals("neural_rendering", StringComparison.OrdinalIgnoreCase)) return "DLSS 5";
-        if (key.Equals("ray_reconstruction", StringComparison.OrdinalIgnoreCase) || key.Equals("frame_warp", StringComparison.OrdinalIgnoreCase)) return "Beta";
+        if (key.Equals("ray_reconstruction", StringComparison.OrdinalIgnoreCase)
+            || key.Equals("frame_warp", StringComparison.OrdinalIgnoreCase)
+            || key.Equals("LARP_WEATHER_FIX", StringComparison.OrdinalIgnoreCase)
+            || key.Equals("rain_fix", StringComparison.OrdinalIgnoreCase)) return "Beta";
         return "";
     }
 
@@ -5714,6 +5822,8 @@ class PanelForm : Form
 
         if (k == "larp_no_tearing" && FieldVal("LARP_VSYNC") == "1")
             return "Sin efecto mientras VSync está activado.";
+        if (FieldVal("LARP_DEFER_LISTS") == "0" && (k == "larp_carriers" || k == "larp_thin_cap_16t" || k == "larp_thin_adaptive_shed" || k == "larp_thin_spin_us"))
+            return "Sin efecto mientras «Listas de comandos diferidas» está desactivado (0).";
         if (k == "larp_ultrawide" && FieldVal("LARP_RESOLUTION") != "")
             return "Una resolución de salida fija anula Ultrawide.";
 
