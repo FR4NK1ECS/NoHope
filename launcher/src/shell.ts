@@ -64,6 +64,7 @@ import {
   tx,
 } from './render'
 import { profileEditBlocked, refreshProfileControls, runProfileAction } from './profiles'
+import { perfPreset, type PerfPreset } from './perf-presets'
 import { state } from './state'
 import { drawCoreMismatch } from './core-pairing'
 import { type CpuProcess, type GameModeResult, type ProcessKind, type Tab } from './types'
@@ -823,74 +824,14 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
       break
     }
     case 'perf-preset': {
-      const id = triggerBtn?.dataset.perf ?? ''
-      const L = state.config.launch
-      // Reset VODKA-PROJECT tuning fields to 0.9.2 defaults first
-      L.thinCap16t = false
-      L.pipelineWorkers = 'auto'
-      L.inWorldPipelineWorkers = null
-      L.subrenderWorkers = 0
-      L.queueCoalesce = false
-      L.reflexCpuSleep = 'auto'
-      L.slReflexSleep = 'auto'
-      L.subrenderWaveBoost = false
-      L.subrenderTargetedWake = false
-      L.carriers = false
-      L.bundleRecordCache = false
-      L.asyncClose = false
-      L.preludeUploads = false
-      L.presentGate = 'default'
-      L.subrenderSkipYield = false
-      L.thinAdaptiveShed = false
-      L.thinSpinUs = null
-      L.inflateCacheMb = null
-      L.dstorageTopologyV2 = false
-      L.dstorageWorkers = null
-      L.dstorageStoreZlib = 'default'
-      L.dstorageBarrierPrio = 'default'
-      L.dstorageShield = 'default'
-      L.streamSpeedRule = 'title'
-      L.adaptiveMipLimits = false
-      L.residencyIdleLow = false
-      L.rrMenuPlain = false
-      L.dstorageCacheGb = null
-      L.keptMipsMb = null
-      let msg = t('Performance tuning reset to 0.9.2 defaults.')
-      if (id === 'cpu-disk-opt') {
-        L.console = 'series-s'
-        L.thinCap16t = true
-        L.subrenderWorkers = 6
-        L.pipelineWorkers = 'medium'
-        L.inWorldPipelineWorkers = 1
-        L.queueCoalesce = true
-        L.dstorageTopologyV2 = true
-        L.dstorageCacheGb = 0
-        L.inflateCacheMb = 2048
-        L.keptMipsMb = 1024
-        L.streamSpeedRule = 'soft'
-        L.closeOnLaunch = true
-        L.boostGamePriority = true
-        msg = t('Preset applied: Less CPU + Optimized Disk (16T / 32 GB).')
-      } else if (id === 'fast-drive-07') {
-        L.console = 'series-s'
-        L.thinCap16t = true
-        L.subrenderWorkers = 6
-        L.pipelineWorkers = 'medium'
-        L.inWorldPipelineWorkers = 1
-        L.dstorageTopologyV2 = true
-        L.dstorageCacheGb = 0
-        L.inflateCacheMb = 2048
-        L.keptMipsMb = 1024
-        L.streamSpeedRule = 'soft'
-        L.dstorageBarrierPrio = '0'
-        L.dstorageShield = '0'
-        msg = t('Preset applied: Fast Driving (0.7/0.8 road order).')
-      } else if (id === 'vram-save') {
-        L.console = 'series-s'
-        L.residencyIdleLow = true
-        L.rrMenuPlain = true
-        msg = t('Preset applied: VRAM Saver (8 GB).')
-      }
+      const id = triggerBtn?.dataset.perf as PerfPreset
+      Object.assign(state.config.launch, perfPreset(id, state.hardware))
+      const msg = t({
+        'cpu-disk-opt': 'Preset applied: Less CPU + Optimized Disk.',
+        'fast-drive-07': 'Preset applied: Fast Driving (0.7/0.8 road order).',
+        'vram-save': 'Preset applied: VRAM Saver (8 GB).',
+        'factory-perf': 'Performance tuning reset to 0.9.2 defaults.',
+      }[id])
       await saveConfig(msg)
       drawSettingsTabContent()
       setNotice(msg)
@@ -905,6 +846,8 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
         const res = await invoke<GameModeResult>('game_mode_cleanup')
         if (res.closedCount > 0) {
           setNotice(t('Game Mode freed CPU: closed {0} process(es) ({1}).', String(res.closedCount), res.apps.join(', ')))
+        } else if (res.leftOpen.length > 0) {
+          setNotice(t('Game Mode left these open because they may have unsaved work: {0}.', res.leftOpen.join(', ')))
         } else {
           setNotice(t('Game Mode: no heavy background apps were running.'))
         }
@@ -934,9 +877,10 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
     }
     case 'kill-cpu-proc': {
       const pid = Number(triggerBtn?.dataset.pid ?? '0')
+      const name = triggerBtn?.dataset.name ?? ''
       if (!isTauri() || !pid) break
       try {
-        const closed = await invoke<string>('close_background_process', { pid })
+        const closed = await invoke<string>('close_background_process', { pid, name })
         setNotice(t('Closed background process: {0}', closed))
         state.cpuProcesses = await invoke<CpuProcess[]>('top_cpu_processes')
       } catch (err) {

@@ -123,6 +123,8 @@ export interface CpuProcess {
 export interface GameModeResult {
   closedCount: number
   apps: string[]
+  /** Asked to close, still open. */
+  leftOpen: string[]
 }
 
 export interface Theme {
@@ -256,6 +258,7 @@ export interface Hardware {
   driverVersion?: string
   additionalAdapters?: { gpu: string, vramBytes: number, driverVersion?: string }[]
   logicalCores: number
+  ramBytes?: number
   os: string
 }
 

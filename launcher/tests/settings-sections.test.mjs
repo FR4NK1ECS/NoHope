@@ -144,9 +144,11 @@ test('each editable launcher, title, path and binding setting has exactly one se
     'theme', 'palette', 'language', 'uiScale', 'version', 'experimental', 'keybinds', 'buttons', 'preset', 'driverProfile',
     'rememberWindowState', 'playtime', 'desktopShortcut', 'aspectRatio',
   ]
+  // NoHope downloads nothing: no automatic runtimes, no page of versions.
+  const offline = ['autoRuntimes', 'version']
   const keys = sections.flatMap(s => s.keys)
   assert.equal(keys.length, new Set(keys).size)
-  assert.deepEqual(keys.sort(), expected.sort())
+  assert.deepEqual(keys.sort(), expected.filter(key => !offline.includes(key)).sort())
   assert.deepEqual(Object.keys(actionContexts).sort(), actions.sort())
   assert.deepEqual([...startOnly].sort(), [
     ...regular.filter(m => m[3] === 'Start').map(m => m[1]),
@@ -459,7 +461,7 @@ function resetFixture() {
     boot: { defaultLaunch: { console: 'series-s', resolution: 'default' } },
     values: { frame_rate: '30', draw_scale: '85%', bvh_quality: 'high' }, pendingSettingWrites: { frame_rate: '60' },
     bindingDefaults, bindingChanged, bindingsState: { ...bindingDefaults, invertY: true, keys: defaultKeys },
-    hasCustomTokenOverrides: () => false, detectActivePreset: () => 'ember', readUiScale: () => 'auto',
+    hasCustomTokenOverrides: () => false, detectActivePreset: () => 'crimson', readUiScale: () => 'auto',
     activeConsoleProfile: () => 'series-x', clearTrimUndo(all) { state.cleared = all },
     confirmSection: async () => false, saveConfig: () => calls.push('config'),
     flushSettingWrites: () => calls.push({ ...state.pendingSettingWrites }), drawSettingsTabContent() {},
@@ -551,19 +553,14 @@ test('section reset requires confirmation, cannot run through filters and only r
   assert.equal(state.config.launch.console, 'series-s')
 })
 
-test('the six settings tabs link to distinct subviews and expose automatic runtime installation', () => {
+test('the six settings tabs link to distinct subviews', () => {
   const sections = settingsSections(definitions)
   assert.deepEqual(sections.filter(s => !parents[s.id]).map(s => s.label),
     ['Graphics', 'Display', 'Controls', 'Game', 'Launcher', 'Advanced'])
   assert.deepEqual(parents, { keybinds: 'controls', buttons: 'controls', experimental: 'advanced', version: 'launcher' })
   for (const [link, parent] of Object.entries(parents)) {
-    assert.ok(sections.find(s => s.id === parent).keys.includes(link))
+    assert.equal(sections.find(s => s.id === parent).keys.includes(link), link !== 'version')
   }
-  const launcher = sections.find(s => s.id === 'launcher')
-  assert.ok(launcher.keys.includes('autoRuntimes'))
-  const field = launchFields.find(field => field.key === 'autoRuntimes')
-  assert.equal(field.label, 'Install runtimes automatically')
-  assert.match(field.description, /before you play/)
 })
 
 test('resetting Controls saves mouse and keyboard preferences together and keeps custom keys', async () => {

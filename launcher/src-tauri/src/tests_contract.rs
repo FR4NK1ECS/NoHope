@@ -74,7 +74,7 @@ fn empty_config_has_the_windows_wire_defaults() {
         "rainFixDefaultV090": true,
         "language": "auto",
         "rememberWindowState": true,
-        "theme": {"preset": "ember", "colors": {}},
+        "theme": {"preset": "crimson", "colors": {}},
         "paths": {
             "gameDir": "", "larpExe": "", "dataDir": "", "cacheDir": "",
             "bindings": "", "shaderReplace": "", "modsDir": ""
@@ -85,7 +85,7 @@ fn empty_config_has_the_windows_wire_defaults() {
             "ultimateEdition": false, "viceCityPack": false,
             "dlssPreset": "default", "rrPreset": "auto", "dlssInt8": "off", "rt": "hardware", "mipBias": null,
             "subrenderWorkers": 0, "lazyPipelines": false, "prepareMode": "full",
-            "hidePipelineBanner": false, "autoMinimize": true, "autoRuntimes": true,
+            "hidePipelineBanner": false, "autoMinimize": true, "autoRuntimes": false,
             "gameLanguage": "auto", "ultrawide": false, "noLetterbox": false, "disableNativeMods": false,
             "allowTearing": true, "vsync": false, "asyncCompute": true,
             "steadierSound": false, "weatherFix": false, "rainFix": true, "gpuCrashDiagnostics": false,
@@ -93,7 +93,15 @@ fn empty_config_has_the_windows_wire_defaults() {
             "dsInput": "auto", "dsTriggers": true, "dsTriggerStrength": "strong",
             "dsLightbar": "dynamic", "dsHaptics": true, "dstorageCacheGb": null,
             "useMfgUnlocker": true, "mfgUnlocker": "",
-            "gameDisplay": "last", "gameDisplayName": ""
+            "gameDisplay": "last", "gameDisplayName": "",
+            "closeOnLaunch": false, "boostGamePriority": false, "highPerfPowerPlan": false, "autoGameMode": false,
+            "thinCap16t": false, "pipelineWorkers": "auto", "inWorldPipelineWorkers": null, "queueCoalesce": false,
+            "reflexCpuSleep": "auto", "presentGate": "default", "subrenderSkipYield": false, "thinAdaptiveShed": false,
+            "thinSpinUs": null, "inflateCacheMb": null, "dstorageTopologyV2": false, "dstorageWorkers": null,
+            "dstorageStoreZlib": "default", "dstorageBarrierPrio": "default", "dstorageShield": "default",
+            "streamSpeedRule": "title", "adaptiveMipLimits": false, "residencyIdleLow": false, "rrMenuPlain": false,
+            "d3d12BgMode": "default", "slReflexSleep": "auto", "subrenderWaveBoost": false, "subrenderTargetedWake": false,
+            "carriers": false, "bundleRecordCache": false, "asyncClose": false, "preludeUploads": false
         }
     }"#,
     )
@@ -254,7 +262,7 @@ fn launcher_palettes_and_legacy_colors_round_trip() {
     let dir = tempfile::tempdir().unwrap();
     let mut config = Config::default();
     for preset in [
-        "ember", "obsidian", "paper", "vice", "ocean", "leonida", "zinc", "chalk",
+        "crimson", "ember", "obsidian", "paper", "vice", "ocean", "leonida", "zinc", "chalk",
     ] {
         config.theme.preset = preset.into();
         config.save(dir.path()).unwrap();

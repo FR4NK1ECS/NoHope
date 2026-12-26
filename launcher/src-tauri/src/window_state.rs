@@ -1422,6 +1422,7 @@ mod tests {
     #[test]
     fn every_palette_has_an_explicit_windows_caption() {
         for (preset, [r, g, b], dark) in [
+            ("crimson", [0x09, 0x09, 0x0a], true),
             ("ember", [0x0c, 0x0b, 0x0a], true),
             ("obsidian", [0x0c, 0x0c, 0x0c], true),
             ("paper", [0xf7, 0xf6, 0xf3], false),
@@ -1448,7 +1449,7 @@ mod tests {
 
     #[test]
     fn windows_frame_uses_valid_bg_or_preset_regardless_of_panel_color() {
-        assert_eq!(caption_colorref_and_dark(None), (0x000a_0b0c, true));
+        assert_eq!(caption_colorref_and_dark(None), (0x000a_0909, true));
         let mut custom = Theme {
             preset: "paper".into(),
             colors: Default::default(),

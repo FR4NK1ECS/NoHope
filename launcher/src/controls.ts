@@ -215,7 +215,7 @@ export const launchFields: LaunchFieldMeta[] = [
   {
     key: 'closeOnLaunch',
     label: 'Close Launcher On Play',
-    description: 'Exits the launcher and WebView2 right after starting vodka.exe (0 MB RAM and 0% CPU in the background).',
+    description: 'Exits the launcher and WebView2 once vodka.exe has started (0 MB RAM and 0% CPU in the background). The game’s log goes to logs\\game.log, and the power plan option has no effect.',
     control: 'toggle',
   },
   {
@@ -227,13 +227,13 @@ export const launchFields: LaunchFieldMeta[] = [
   {
     key: 'highPerfPowerPlan',
     label: 'High Performance Power Plan on Play',
-    description: 'Switches Windows to High Performance on launch and restores your previous plan on exit (if the launcher stays open). Pros: keeps CPU clocks high with no core parking (fewer micro-stutters). Cons: higher power draw and slightly more heat at idle.',
+    description: 'Switches Windows to High Performance on launch and restores your previous plan on exit. Pros: keeps CPU clocks high with no core parking (fewer micro-stutters). Cons: higher power draw and slightly more heat at idle.',
     control: 'toggle',
   },
   {
     key: 'autoGameMode',
     label: 'Auto Game Mode on Play',
-    description: 'Automatically closes heavy background apps (browsers, Discord, Spotify, etc.) when clicking Play to free CPU. System, NVIDIA and VODKA processes stay protected.',
+    description: 'Closes heavy background apps (browsers, Discord, Spotify, etc.) when clicking Play to free CPU. Browsers, OBS and editors are asked to close and stay open if they need an answer. System, NVIDIA and VODKA processes stay protected.',
     control: 'toggle',
   },
   {
@@ -384,7 +384,7 @@ export const launchFields: LaunchFieldMeta[] = [
   {
     key: 'dstorageCacheGb',
     label: 'DirectStorage Cache Cap',
-    description: 'Set to 0 to disable BCPack disk writes completely (ideal when the SSD is full or cache is on an HDD).',
+    description: 'Decoded game data kept on disk so the processor does not decode it again. The game already leaves free space on the drive. 0 erases what is stored and makes the CPU work more.',
     control: 'integer',
     min: 0,
     placeholder: '16',
@@ -459,7 +459,7 @@ export const launchFields: LaunchFieldMeta[] = [
   {
     key: 'asyncClose',
     label: 'Async D3D12 List Close',
-    description: 'Opt-in (0% visual loss): moves native D3D12 command list Close() calls off translation threads onto a dedicated worker (LARP_ASYNC_CLOSE=1).',
+    description: 'Leave off: in VODKA’s own test on an RTX 3070 (driving, 6C/12T) it gave 3.7% less FPS and 27.9% worse stutter. Moves D3D12 list Close() calls to a dedicated worker (LARP_ASYNC_CLOSE=1).',
     control: 'toggle',
   },
   {

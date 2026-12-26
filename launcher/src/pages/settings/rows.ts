@@ -151,17 +151,17 @@ function renderPerformanceToolkit(): string {
                 <span class="vp-cpu-pct">${proc.cpuPct.toFixed(1)}% CPU</span>
                 ${proc.protected
                   ? `<span class="vp-cpu-tag">${tx('Protected')}</span>`
-                  : `<button type="button" class="btn sm ghost" data-action="kill-cpu-proc" data-pid="${proc.pid}">${tx('Close')}</button>`}
+                  : `<button type="button" class="btn sm ghost" data-action="kill-cpu-proc" data-pid="${proc.pid}" data-name="${esc(proc.name)}">${tx('Close')}</button>`}
               </div>`).join('')}</div>`
 
   return `
     <div class="vp-panel">
       <div class="vp-panel-head">
         <h3>${tx('NoHope Performance Presets (1-Click)')}</h3>
-        <p>${tx('Applies tested CPU, disk, and driving streaming settings for VODKA 0.9.2 immediately.')}</p>
+        <p>${tx('Sets CPU, disk and streaming options to suit this PC. The first three also select Series S, and the reset leaves the console as it is.')}</p>
       </div>
       <div class="vp-presets">
-        <button type="button" class="btn sm primary" data-action="perf-preset" data-perf="cpu-disk-opt">${tx('Less CPU + Optimized Disk (16T / 32 GB)')}</button>
+        <button type="button" class="btn sm primary" data-action="perf-preset" data-perf="cpu-disk-opt">${tx('Less CPU + Optimized Disk')}</button>
         <button type="button" class="btn sm" data-action="perf-preset" data-perf="fast-drive-07">${tx('Fast Driving (0.7/0.8 road order)')}</button>
         <button type="button" class="btn sm" data-action="perf-preset" data-perf="vram-save">${tx('VRAM Saver (8 GB)')}</button>
         <button type="button" class="btn sm ghost" data-action="perf-preset" data-perf="factory-perf">${tx('Reset tuning to 0.9.2 defaults')}</button>

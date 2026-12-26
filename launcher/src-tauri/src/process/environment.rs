@@ -55,8 +55,8 @@ pub(super) fn apply_truekeys_compat(
 
 pub(super) fn overlay_theme_env(theme: &config::Theme) -> String {
     let mut parts = Vec::with_capacity(1 + theme.colors.len());
-    // Keep the in-game F9/F10 overlay in stock VODKA styling when using the launcher's crimson theme.
-    let preset = if theme.preset == "crimson" && theme.colors.is_empty() {
+    // The game does not know the launcher's crimson theme: its F9/F10 overlay keeps stock VODKA styling.
+    let preset = if theme.preset == "crimson" {
         "ember"
     } else {
         theme.preset.as_str()

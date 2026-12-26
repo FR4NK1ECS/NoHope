@@ -149,6 +149,10 @@ fn portable_launch(json: &str) -> Result<LaunchOptions> {
         "gameLanguage",
         "disableNativeMods",
         "autoMinimize",
+        "closeOnLaunch",
+        "boostGamePriority",
+        "highPerfPowerPlan",
+        "autoGameMode",
         "steadierSound",
         "autoRuntimes",
         "gpuCrashDiagnostics",
@@ -962,7 +966,10 @@ mod tests {
         assert_eq!(shared["launch"]["autoMinimize"], true);
         assert_eq!(shared["launch"].get("steadierSound"), None);
         shared["launch"]["steadierSound"] = "ignored local value".into();
-        assert_eq!(shared["launch"]["autoRuntimes"], true);
+        assert_eq!(shared["launch"]["autoRuntimes"], false);
+        for local in ["closeOnLaunch", "boostGamePriority", "highPerfPowerPlan", "autoGameMode"] {
+            assert_eq!(shared["launch"][local], false, "{local}");
+        }
         assert_eq!(shared["launch"]["gpuCrashDiagnostics"], false);
         assert_eq!(shared["launch"].get("gpuCrashAuto"), None);
         assert_eq!(shared["launch"].get("gameDisplay"), None);

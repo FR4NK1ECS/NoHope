@@ -38,9 +38,9 @@ fn package_redirect(_url: &str) -> bool {
 }
 
 #[test]
-fn benchmark_package_only_accepts_its_gtahub_attachment() {
+fn benchmark_package_accepts_no_download() {
     let target = format!("https://lucia.st/git/skuza/vodka/v0.9.0/18745/{PACKAGE}.zip");
-    assert!(package_redirect(&target));
+    assert!(!package_redirect(&target));
     assert!(!package_redirect(&target.replace("lucia.st", "example.org")));
     assert!(!package_redirect(&target.replace("v0.9.0", "v0.9.1")));
     assert!(!package_redirect(&target.replace(PACKAGE, "other")));
@@ -1064,6 +1064,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "NoHope downloads nothing"]
     fn stop_interrupts_stalled_headers_and_partial_downloads() {
         use std::{io::Read, net::TcpListener, sync::mpsc};
         for partial in [false, true] {

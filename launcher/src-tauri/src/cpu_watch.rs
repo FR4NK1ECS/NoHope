@@ -18,6 +18,8 @@ pub struct CpuProcess {
 pub struct GameModeResult {
     pub closed_count: usize,
     pub apps: Vec<String>,
+    /// Asked to close, still open: a page, a recording or a project may be unsaved.
+    pub left_open: Vec<String>,
 }
 
 const GAME_MODE_TARGETS: &[&str] = &[
@@ -37,6 +39,30 @@ const GAME_MODE_TARGETS: &[&str] = &[
     "teams.exe",
     "ms-teams.exe",
 ];
+
+/// The targets that hold no work of the user's and may only hide in the tray
+/// when their window is closed. Only these are ended if they stay.
+const SAFE_TO_END: &[&str] = &[
+    "discord.exe",
+    "spotify.exe",
+    "epicgameslauncher.exe",
+    "razerappengine.exe",
+    "lghub.exe",
+];
+
+/// Whether a target that stayed after being asked to close may be ended.
+fn may_end(name: &str) -> bool {
+    SAFE_TO_END.iter().any(|safe| name.eq_ignore_ascii_case(safe))
+}
+
+#[test]
+fn only_targets_without_work_to_lose_are_ended() {
+    assert!(SAFE_TO_END.iter().all(|safe| GAME_MODE_TARGETS.contains(safe) && !is_protected_name(safe)));
+    assert!(may_end("Discord.exe"));
+    for keeps_work in ["chrome.exe", "msedge.exe", "firefox.exe", "obs64.exe", "capcut.exe", "ms-teams.exe"] {
+        assert!(GAME_MODE_TARGETS.contains(&keeps_work) && !may_end(keeps_work), "{keeps_work}");
+    }
+}
 
 const PROTECTED: &[&str] = &[
     "system",
@@ -81,14 +107,16 @@ fn is_protected_name(name: &str) -> bool {
 mod win {
     use super::{CpuProcess, is_protected_name};
     use std::{
-        collections::HashMap,
+        collections::{BTreeSet, HashMap, HashSet},
         ffi::OsString,
+        fs,
         os::windows::ffi::OsStringExt,
+        path::{Path, PathBuf},
         thread,
         time::{Duration, Instant},
     };
     use windows::Win32::{
-        Foundation::{CloseHandle, FILETIME, HANDLE},
+        Foundation::{CloseHandle, FILETIME, HANDLE, HWND, LPARAM, WPARAM},
         System::{
             Diagnostics::ToolHelp::{
                 CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
@@ -100,7 +128,11 @@ mod win {
                 SetPriorityClass, TerminateProcess,
             },
         },
+        UI::WindowsAndMessaging::{
+            EnumWindows, GW_OWNER, GetWindow, GetWindowThreadProcessId, IsWindowVisible, PostMessageW, WM_CLOSE,
+        },
     };
+    use windows::core::BOOL;
 
     struct OwnedHandle(HANDLE);
     impl Drop for OwnedHandle {
@@ -200,7 +232,7 @@ mod win {
         rows
     }
 
-    pub fn close_background_process(pid: u32) -> Result<String, String> {
+    pub fn close_background_process(pid: u32, expected: &str) -> Result<String, String> {
         if pid <= 4 || pid == std::process::id() {
             return Err("Protected system process".into());
         }
@@ -208,6 +240,10 @@ mod win {
         let Some((name, _)) = procs.get(&pid) else {
             return Err("Process already exited".into());
         };
+        // Windows reuses process IDs: the one listed may have ended since.
+        if !name.eq_ignore_ascii_case(expected) {
+            return Err("Process already exited".into());
+        }
         if is_protected_name(name) {
             return Err(format!("Refusing to close protected process {name}"));
         }
@@ -219,29 +255,80 @@ mod win {
         Ok(name.clone())
     }
 
-    pub fn game_mode_cleanup() -> super::GameModeResult {
-        use std::collections::BTreeSet;
-        let procs = list_processes();
-        let mut closed_count = 0usize;
-        let mut apps = BTreeSet::new();
-        for (pid, (name, _)) in procs {
-            let lower = name.to_ascii_lowercase();
-            if is_protected_name(&lower)
-                || !super::GAME_MODE_TARGETS.iter().any(|&t| t == lower)
-            {
-                continue;
-            }
-            if let Ok(handle) = unsafe { OpenProcess(PROCESS_TERMINATE, false, pid) } {
-                let _guard = OwnedHandle(handle);
-                if unsafe { TerminateProcess(handle, 0) }.is_ok() {
-                    closed_count += 1;
-                    apps.insert(name);
+    /// Asks each visible main window of `pids` to close, as its X does.
+    /// Returns the processes that had one. Never waits for their threads.
+    fn ask_to_close(pids: &HashSet<u32>) -> HashSet<u32> {
+        struct Search<'a> {
+            pids: &'a HashSet<u32>,
+            asked: HashSet<u32>,
+        }
+        extern "system" fn visit(hwnd: HWND, param: LPARAM) -> BOOL {
+            // SAFETY: EnumWindows hands back the live Search below, on this
+            // thread only. The handle is queried and posted to, not kept.
+            unsafe {
+                let search = &mut *(param.0 as *mut Search);
+                let mut pid = 0;
+                GetWindowThreadProcessId(hwnd, Some(&mut pid));
+                if search.pids.contains(&pid)
+                    && IsWindowVisible(hwnd).as_bool()
+                    && GetWindow(hwnd, GW_OWNER).is_err()
+                    && PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)).is_ok()
+                {
+                    search.asked.insert(pid);
                 }
             }
+            true.into()
         }
+        let mut search = Search { pids, asked: HashSet::new() };
+        // SAFETY: the callback borrows `search` only during this call.
+        let _ = unsafe { EnumWindows(Some(visit), LPARAM(&mut search as *mut Search as isize)) };
+        search.asked
+    }
+
+    fn targets() -> HashMap<u32, String> {
+        list_processes()
+            .into_iter()
+            .filter(|(_, (name, _))| {
+                !is_protected_name(name) && super::GAME_MODE_TARGETS.iter().any(|t| name.eq_ignore_ascii_case(t))
+            })
+            .map(|(pid, (name, _))| (pid, name))
+            .collect()
+    }
+
+    /// How long the apps have to save and leave.
+    const CLOSE_GRACE: Duration = Duration::from_secs(3);
+
+    pub fn game_mode_cleanup() -> super::GameModeResult {
+        clean_up(targets)
+    }
+
+    fn clean_up(targets: impl Fn() -> HashMap<u32, String>) -> super::GameModeResult {
+        let before = targets();
+        let asked = ask_to_close(&before.keys().copied().collect());
+        let until = Instant::now() + CLOSE_GRACE;
+        let mut left = before.clone();
+        while !before.is_empty() {
+            let now = targets();
+            left.retain(|pid, name| now.get(pid) == Some(name));
+            if !left.keys().any(|pid| asked.contains(pid)) || Instant::now() >= until {
+                break;
+            }
+            thread::sleep(Duration::from_millis(150));
+        }
+        left.retain(|&pid, name| {
+            let ended = super::may_end(name)
+                && unsafe { OpenProcess(PROCESS_TERMINATE, false, pid) }.is_ok_and(|handle| {
+                    let _guard = OwnedHandle(handle);
+                    unsafe { TerminateProcess(handle, 0) }.is_ok()
+                });
+            !ended
+        });
+        let closed: Vec<_> = before.iter().filter(|(pid, _)| !left.contains_key(pid)).collect();
+        let names = |apps: BTreeSet<&String>| apps.into_iter().cloned().collect::<Vec<_>>();
         super::GameModeResult {
-            closed_count,
-            apps: apps.into_iter().collect(),
+            closed_count: closed.len(),
+            apps: names(closed.iter().map(|(_, name)| *name).collect()),
+            left_open: names(left.iter().filter(|(pid, _)| asked.contains(pid)).map(|(_, name)| name).collect()),
         }
     }
 
@@ -289,50 +376,150 @@ mod win {
         None
     }
 
+    /// The plan to go back to, kept on disk while the game runs: a launcher
+    /// that is ended or crashes meanwhile restores it the next time it opens.
+    fn plan_file(base: &Path) -> PathBuf {
+        base.join("power-plan-to-restore.txt")
+    }
+
+    /// Restores the plan an earlier launcher could not. Nothing to do otherwise.
+    pub fn restore_power_plan(base: &Path) {
+        restore_with(base, |plan| run_powercfg(&["/setactive", plan]).is_some());
+    }
+
+    fn restore_with(base: &Path, set: impl FnOnce(&str) -> bool) {
+        let file = plan_file(base);
+        let Ok(text) = fs::read_to_string(&file) else { return };
+        // A file that names no plan is of no use to a later start either.
+        if extract_guid(&text).is_none_or(|plan| set(&plan)) {
+            let _ = fs::remove_file(&file);
+        }
+    }
+
     pub struct PowerPlanGuard {
-        previous: Option<String>,
+        base: PathBuf,
     }
 
     impl PowerPlanGuard {
-        pub fn activate() -> Self {
-            let prev = run_powercfg(&["/getactivescheme"]).and_then(|s| extract_guid(&s));
-            if prev.as_deref() == Some(HIGH_PERF_GUID) {
-                return Self { previous: None };
-            }
-            if run_powercfg(&["/setactive", HIGH_PERF_GUID]).is_some() {
-                Self { previous: prev }
-            } else {
-                Self { previous: None }
-            }
+        /// `None` leaves the plan as it is: it is High performance already,
+        /// or could not be read, noted down or changed.
+        pub fn activate(base: &Path) -> Option<Self> {
+            Self::activate_with(
+                base,
+                || run_powercfg(&["/getactivescheme"]).and_then(|s| extract_guid(&s)),
+                || run_powercfg(&["/setactive", HIGH_PERF_GUID]).is_some(),
+            )
         }
 
-        pub fn keep(mut self) {
-            self.previous = None;
+        fn activate_with(base: &Path, get: impl FnOnce() -> Option<String>, set: impl FnOnce() -> bool) -> Option<Self> {
+            let previous = get().filter(|plan| plan != HIGH_PERF_GUID)?;
+            fs::write(plan_file(base), previous).ok()?;
+            if !set() {
+                let _ = fs::remove_file(plan_file(base));
+                return None;
+            }
+            Some(Self { base: base.to_owned() })
         }
     }
 
     impl Drop for PowerPlanGuard {
         fn drop(&mut self) {
-            if let Some(prev) = self.previous.take() {
-                let _ = run_powercfg(&["/setactive", &prev]);
-            }
+            restore_power_plan(&self.base);
         }
+    }
+
+    /// Run again by the test below as an app with one window, off screen.
+    #[test]
+    fn game_mode_asks_first_and_ends_only_what_is_safe() {
+        use std::process::{Child, Command};
+        use windows::{
+            Win32::UI::WindowsAndMessaging::{
+                CreateWindowExW, DispatchMessageW, GetMessageW, IsWindow, MSG, WINDOW_EX_STYLE, WS_POPUP, WS_VISIBLE,
+            },
+            core::w,
+        };
+        const APP: &str = "NOHOPE_TEST_WINDOW";
+        if let Ok(answer) = std::env::var(APP) {
+            // SAFETY: a window of this thread, whose messages it reads until
+            // the window is gone. An app that "stays" drops the request.
+            unsafe {
+                let style = WS_POPUP | WS_VISIBLE;
+                let window = CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), w!(""), style, -9000, -9000, 9, 9, None, None, None, None).unwrap();
+                let mut message = MSG::default();
+                while IsWindow(Some(window)).as_bool() && GetMessageW(&mut message, None, 0, 0).as_bool() {
+                    if message.message != WM_CLOSE || answer == "closes" {
+                        DispatchMessageW(&message);
+                    }
+                }
+            }
+            return;
+        }
+        let name = thread::current().name().unwrap().to_owned();
+        let app = |answer: &str| -> Child {
+            let mut child = Command::new(std::env::current_exe().unwrap());
+            child.args(["--exact", &name]).env(APP, answer).stdout(std::process::Stdio::null()).spawn().unwrap()
+        };
+        let mut apps = [("chrome.exe", app("closes")), ("obs64.exe", app("stays")), ("Discord.exe", app("stays"))];
+        let bystander = &mut app("stays");
+        let names: HashMap<u32, String> = apps.iter().map(|(name, app)| (app.id(), (*name).to_owned())).collect();
+        thread::sleep(Duration::from_millis(1500));
+        let result = clean_up(|| {
+            let running = list_processes();
+            names.iter().filter(|(pid, _)| running.contains_key(pid)).map(|(pid, name)| (*pid, name.clone())).collect()
+        });
+        // An ended process takes a moment to go.
+        thread::sleep(Duration::from_millis(500));
+        let running: Vec<_> = apps.iter_mut().map(|(_, app)| app.try_wait().unwrap().is_none()).collect();
+        let untouched = bystander.try_wait().unwrap().is_none();
+        for app in apps.iter_mut().map(|(_, app)| app).chain([bystander]) {
+            let _ = app.kill();
+            let _ = app.wait();
+        }
+        assert_eq!(running, [false, true, false], "{result:?}");
+        assert!(untouched, "a process that is no target was touched");
+        assert_eq!((result.closed_count, result.apps), (2, vec!["Discord.exe".to_owned(), "chrome.exe".to_owned()]));
+        assert_eq!(result.left_open, ["obs64.exe"]);
+    }
+
+    #[test]
+    fn the_previous_power_plan_survives_a_launcher_that_was_ended() {
+        let balanced = "381b4222-f694-41f0-9685-ff5bb260df2e";
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path();
+        let start = |plan: &str, set| PowerPlanGuard::activate_with(base, || Some(plan.to_owned()), || set);
+        // Nothing to restore, and nothing noted when the plan did not change.
+        restore_with(base, |_| panic!("no plan was noted"));
+        assert!(start(HIGH_PERF_GUID, true).is_none());
+        assert!(start(balanced, false).is_none());
+        assert!(!plan_file(base).exists());
+        // An ended launcher runs no destructor.
+        std::mem::forget(start(balanced, true).unwrap());
+        // A failed attempt is made again at the next start, a good one is not.
+        restore_with(base, |plan| {
+            assert_eq!(plan, balanced);
+            false
+        });
+        assert!(plan_file(base).exists());
+        restore_with(base, |_| true);
+        assert!(!plan_file(base).exists());
     }
 }
 
 #[cfg(not(windows))]
 mod win {
     use super::{CpuProcess, GameModeResult};
+    use std::path::Path;
     pub fn top_cpu_processes() -> Vec<CpuProcess> {
         Vec::new()
     }
-    pub fn close_background_process(_pid: u32) -> Result<String, String> {
+    pub fn close_background_process(_pid: u32, _expected: &str) -> Result<String, String> {
         Err("Only available on Windows".into())
     }
     pub fn game_mode_cleanup() -> GameModeResult {
         GameModeResult {
             closed_count: 0,
             apps: Vec::new(),
+            left_open: Vec::new(),
         }
     }
     pub fn set_process_above_normal(_pid: u32) -> bool {
@@ -340,14 +527,14 @@ mod win {
     }
     pub struct PowerPlanGuard;
     impl PowerPlanGuard {
-        pub fn activate() -> Self {
-            Self
+        pub fn activate(_base: &Path) -> Option<Self> {
+            None
         }
-        pub fn keep(self) {}
     }
+    pub fn restore_power_plan(_base: &Path) {}
 }
 
-pub use win::{PowerPlanGuard, game_mode_cleanup as game_mode_cleanup_now, set_process_above_normal};
+pub use win::{PowerPlanGuard, game_mode_cleanup as game_mode_cleanup_now, restore_power_plan, set_process_above_normal};
 
 #[tauri::command]
 pub async fn top_cpu_processes() -> Result<Vec<CpuProcess>, String> {
@@ -357,8 +544,8 @@ pub async fn top_cpu_processes() -> Result<Vec<CpuProcess>, String> {
 }
 
 #[tauri::command]
-pub async fn close_background_process(pid: u32) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || win::close_background_process(pid))
+pub async fn close_background_process(pid: u32, name: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || win::close_background_process(pid, &name))
         .await
         .map_err(|e| e.to_string())?
 }
