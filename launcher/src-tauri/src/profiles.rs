@@ -125,6 +125,8 @@ fn launch_hint(key: &str, default: &Value) -> String {
             format!("1–{}, null", config::MAX_BUDGET_MB)
         }
         "dstorageCacheGb" => format!("0–{}, null", config::MAX_CACHE_GB),
+        "texBlockMb" => choices(&["auto", "64", "128", "256"]),
+        "copyAdmitReserveMb" => choices(&["auto", "256", "0"]),
         "mipBias" => format!("{:e} … {:e}, null", f32::MIN, f32::MAX),
         _ if default.is_boolean() => "true, false".into(),
         _ => default.to_string(),
@@ -405,9 +407,10 @@ pub(crate) fn edit(base: &Path, mut config: Config, action: Action) -> Result<(C
         }
         Action::Create(name) => {
             let name = available_name(&config, &name)?.to_owned();
-            // The new profile already copies them.
-            switch(&mut config, name, None);
-            None
+            // Save the outgoing profile cleanly and start the new profile at factory defaults.
+            let fresh = SettingsProfile::default();
+            switch(&mut config, name, Some(&fresh));
+            Some(fresh)
         }
         Action::Rename(name) => {
             ensure!(
@@ -503,11 +506,32 @@ pub(crate) fn export(config: Config, path: &Path) -> Result<()> {
     })?;
     // Older launchers reject unknown keys even when set to local defaults.
     if let Some(launch) = file["launch"].as_object_mut() {
-        for key in ["steadierSound", "gpuCrashAuto", "gameDisplay", "gameDisplayName"] {
+        for key in [
+            "steadierSound",
+            "gpuCrashAuto",
+            "gameDisplay",
+            "gameDisplayName",
+            "closeOnLaunch",
+            "boostGamePriority",
+            "highPerfPowerPlan",
+            "autoGameMode",
+        ] {
             launch.remove(key);
         }
         if launch.get("rrPreset").and_then(Value::as_str) == Some("auto") {
             launch.remove("rrPreset");
+        }
+        if launch.get("texBlockMb").and_then(Value::as_str) == Some("auto") {
+            launch.remove("texBlockMb");
+        }
+        if launch.get("copyAdmitReserveMb").and_then(Value::as_str) == Some("auto") {
+            launch.remove("copyAdmitReserveMb");
+        }
+        if launch.get("textureAsyncUpload").and_then(Value::as_bool) == Some(false) {
+            launch.remove("textureAsyncUpload");
+        }
+        if launch.get("uploadTails").and_then(Value::as_bool) == Some(false) {
+            launch.remove("uploadTails");
         }
     }
     let mut json = serde_json::to_vec_pretty(&file)?;
@@ -673,24 +697,44 @@ mod tests {
     }
 
     #[test]
-    fn copying_a_profile_preserves_edits_and_selecting_default_uses_vodka_defaults() {
+    fn creating_a_profile_starts_from_defaults_and_preserves_previous_profile() {
         let root = tempfile::tempdir().unwrap();
         let base = root.path();
         let mut config = Config::default();
         config.paths.data_dir = base.join("data");
+        // Put edits on an active named profile first.
+        let (mut config, _) = edit(base, config, Action::Create("FR4NK1E".into())).unwrap();
         config.launch.vsync = true;
+        config.launch.carriers = true;
+        config.launch.tex_block_mb = "128".into();
         settings::atomic_write(
             &settings::path(&config.paths.data_dir),
             b"[picture]\nframe_rate = 60\n",
         )
         .unwrap();
-        let (config, values) = edit(base, config, Action::Create("Copy".into())).unwrap();
+        // Creating a new profile saves FR4NK1E and starts Fresh at clean defaults.
+        let (config, values) = edit(base, config, Action::Create("Fresh".into())).unwrap();
+        assert_eq!(config.active_profile, "Fresh");
+        assert!(!config.launch.vsync);
+        assert!(!config.launch.carriers);
+        assert_eq!(config.launch.tex_block_mb, "auto");
+        assert!(values.is_empty());
+        assert!(config.profiles["FR4NK1E"].launch.vsync);
+        assert!(config.profiles["FR4NK1E"].launch.carriers);
+        assert_eq!(config.profiles["FR4NK1E"].launch.tex_block_mb, "128");
+        assert_eq!(config.profiles["FR4NK1E"].settings["frame_rate"], "60");
+        // Switching back to FR4NK1E restores all saved launch + INI settings.
+        let (config, values) = edit(base, config, Action::Select("FR4NK1E".into())).unwrap();
+        assert_eq!(config.active_profile, "FR4NK1E");
         assert!(config.launch.vsync);
+        assert!(config.launch.carriers);
+        assert_eq!(config.launch.tex_block_mb, "128");
         assert_eq!(values["frame_rate"], "60");
+        // Selecting Default uses factory defaults without deleting FR4NK1E.
         let (config, values) = edit(base, config, Action::Select("Default".into())).unwrap();
         assert_eq!(config.launch, crate::config::LaunchOptions::default());
         assert!(values.is_empty());
-        assert!(config.profiles["Copy"].launch.vsync);
+        assert!(config.profiles["FR4NK1E"].launch.carriers);
         assert!(!config.profiles.contains_key("Default"));
     }
 
@@ -744,7 +788,8 @@ mod tests {
         let (config, _) = edit(base, config, Action::Import(file)).unwrap();
         assert!(config.profiles.is_empty());
 
-        // A copy already holds the changes.
+        // Creating a new profile from an edited Default preserves the edits as Profile 1
+        // and starts the new profile clean at defaults.
         let (config, _) = edit(base, config, Action::Select("Default".into())).unwrap();
         settings::atomic_write(
             &settings::path(&config.paths.data_dir),
@@ -752,8 +797,9 @@ mod tests {
         )
         .unwrap();
         let (config, values) = edit(base, config, Action::Create("Mine".into())).unwrap();
-        assert_eq!(values["frame_rate"], "40");
-        assert_eq!(config.profiles.keys().collect::<Vec<_>>(), ["Shared"]);
+        assert!(values.is_empty());
+        assert_eq!(config.profiles["Profile 1"].settings["frame_rate"], "40");
+        assert_eq!(config.profiles.keys().collect::<Vec<_>>(), ["Profile 1", "Shared"]);
     }
 
     #[test]
@@ -850,7 +896,20 @@ mod tests {
         let file: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
         assert_eq!(file["name"], "Default");
         let mut launch = serde_json::to_value(crate::config::LaunchOptions::default()).unwrap();
-        for key in ["steadierSound", "gpuCrashAuto", "gameDisplay", "gameDisplayName"] {
+        for key in [
+            "steadierSound",
+            "gpuCrashAuto",
+            "gameDisplay",
+            "gameDisplayName",
+            "closeOnLaunch",
+            "boostGamePriority",
+            "highPerfPowerPlan",
+            "autoGameMode",
+            "texBlockMb",
+            "copyAdmitReserveMb",
+            "textureAsyncUpload",
+            "uploadTails",
+        ] {
             assert!(launch.as_object_mut().unwrap().remove(key).is_some());
         }
         assert_eq!(launch.as_object_mut().unwrap().remove("rrPreset").unwrap(), "auto");
@@ -921,8 +980,8 @@ mod tests {
         config.paths.data_dir = root.path().join("data");
         let path = settings::path(&config.paths.data_dir);
         let original = b"[picture]\nupscaler = dlss\n";
-        settings::atomic_write(&path, original).unwrap();
         let (config, _) = edit(root.path(), config, Action::Create("New".into())).unwrap();
+        settings::atomic_write(&path, original).unwrap();
         let bad_base = root.path().join("launcher-config.json");
         assert!(edit(&bad_base, config, Action::Select("Default".into())).is_err());
         assert_eq!(fs::read(&path).unwrap(), original);
@@ -968,7 +1027,7 @@ mod tests {
         shared["launch"]["steadierSound"] = "ignored local value".into();
         assert_eq!(shared["launch"]["autoRuntimes"], false);
         for local in ["closeOnLaunch", "boostGamePriority", "highPerfPowerPlan", "autoGameMode"] {
-            assert_eq!(shared["launch"][local], false, "{local}");
+            assert_eq!(shared["launch"].get(local), None, "{local}");
         }
         assert_eq!(shared["launch"]["gpuCrashDiagnostics"], false);
         assert_eq!(shared["launch"].get("gpuCrashAuto"), None);
@@ -1341,8 +1400,8 @@ mod tests {
         config.paths.data_dir = base.join("data");
         let ini = settings::path(&config.paths.data_dir);
         let original = b"[picture]\nframe_rate = 60\n";
-        settings::atomic_write(&ini, original).unwrap();
         let (config, _) = edit(base, config, Action::Create("Current".into())).unwrap();
+        settings::atomic_write(&ini, original).unwrap();
         let saved = fs::read(base.join("launcher-config.json")).unwrap();
         for launch in [
             json!({"unknown":true}),
@@ -1548,7 +1607,10 @@ mod tests {
         assert!(off_json["settings"].get("raw_reflections").is_none());
 
         // Switching away stores the inactive profile without raw_reflections = off.
+        settings::atomic_write(&ini, b"[picture]\nraw_reflections = off\n").unwrap();
         let (config, _) = edit(base, config, Action::Create("OffProfile".into())).unwrap();
+        settings::atomic_write(&ini, b"[picture]\nraw_reflections = off\nframe_rate = 60\n")
+            .unwrap();
         let (config, _) = edit(base, config, Action::Select("Default".into())).unwrap();
         assert!(!config.profiles["OffProfile"].settings.contains_key("raw_reflections"));
 

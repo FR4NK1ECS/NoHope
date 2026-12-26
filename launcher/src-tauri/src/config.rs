@@ -195,6 +195,15 @@ pub struct LaunchOptions {
     pub async_close: bool,
     /// `LARP_PRELUDE_UPLOADS=1`: inline small pre-submission uploads on the graphics queue.
     pub prelude_uploads: bool,
+    // ---- NoHope Phase 1: GPU 12 GB+ VRAM tuning (0% visual loss) ----
+    /// `LARP_TEX_BLOCK_MB`: `auto`, `64`, `128` (12 GB+), `256` (16 GB+).
+    pub tex_block_mb: String,
+    /// `LARP_COPY_ADMIT_RESERVE_MB`: `auto`, `256` (12 GB+), `0` (max copies in VRAM).
+    pub copy_admit_reserve_mb: String,
+    /// `LARP_TEXTURE_ASYNC_UPLOAD=1`: overlap private texture uploads with fewer barriers.
+    pub texture_async_upload: bool,
+    /// `LARP_UPLOAD_TAILS=1`: pack small uploads into remaining space of existing arenas.
+    pub upload_tails: bool,
 }
 
 /// Anything but a string reads as empty instead of failing the whole file.
@@ -332,6 +341,10 @@ impl Default for LaunchOptions {
             bundle_record_cache: false,
             async_close: false,
             prelude_uploads: false,
+            tex_block_mb: "auto".into(),
+            copy_admit_reserve_mb: "auto".into(),
+            texture_async_upload: false,
+            upload_tails: false,
         }
     }
 }
@@ -706,6 +719,8 @@ impl Config {
             stream_speed_rule,
             d3d12_bg_mode,
             sl_reflex_sleep,
+            tex_block_mb,
+            copy_admit_reserve_mb,
             ..
         } = LaunchOptions::default();
         for (name, value, allowed, default) in [
@@ -718,6 +733,8 @@ impl Config {
             ("stream_speed_rule", &mut launch.stream_speed_rule, STREAM_SPEED_RULES, stream_speed_rule),
             ("d3d12_bg_mode", &mut launch.d3d12_bg_mode, D3D12_BG_MODES, d3d12_bg_mode),
             ("sl_reflex_sleep", &mut launch.sl_reflex_sleep, SL_REFLEX_SLEEP, sl_reflex_sleep),
+            ("tex_block_mb", &mut launch.tex_block_mb, TEX_BLOCKS_MB, tex_block_mb),
+            ("copy_admit_reserve_mb", &mut launch.copy_admit_reserve_mb, COPY_RESERVES_MB, copy_admit_reserve_mb),
         ] {
             if !allowed.contains(&value.as_str()) {
                 eprintln!("Repaired invalid launcher config ({scope}): {name} {value:?} -> {default:?}");
@@ -926,6 +943,14 @@ impl Config {
             SL_REFLEX_SLEEP.contains(&options.sl_reflex_sleep.as_str()),
             "Choose a supported Streamline Reflex sleep mode"
         );
+        ensure!(
+            TEX_BLOCKS_MB.contains(&options.tex_block_mb.as_str()),
+            "Choose a supported texture heap block size"
+        );
+        ensure!(
+            COPY_RESERVES_MB.contains(&options.copy_admit_reserve_mb.as_str()),
+            "Choose a supported VRAM copy admission reserve"
+        );
         ensure!(theme_preset_supported(&self.theme.preset), "Unknown theme");
         for (key, value) in &self.theme.colors {
             ensure!(valid_theme_color(key, value), "Invalid theme color {key}");
@@ -940,6 +965,8 @@ const DEFAULT_ON_OFF: &[&str] = &["", "default", "1", "0"];
 const STREAM_SPEED_RULES: &[&str] = &["", "title", "soft", "off"];
 const D3D12_BG_MODES: &[&str] = &["", "default", "no-work"];
 const SL_REFLEX_SLEEP: &[&str] = &["", "auto", "1", "0"];
+const TEX_BLOCKS_MB: &[&str] = &["", "auto", "64", "128", "256"];
+const COPY_RESERVES_MB: &[&str] = &["", "auto", "256", "0"];
 
 fn inflate_cache_supported(mb: Option<u64>) -> bool {
     mb.is_none_or(|mb| mb <= 2048)
@@ -1275,6 +1302,35 @@ mod tests {
         let mut restored: Config = serde_json::from_value(saved).unwrap();
         assert!(restored.launch.auto_runtimes);
         assert!(!restored.migrate_profiles());
+    }
+
+    #[test]
+    fn phase1_vram_options_repair_invalid_values_and_validate() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("launcher-config.json");
+        fs::write(
+            &file,
+            serde_json::json!({
+                "launch": {
+                    "texBlockMb": "512",
+                    "copyAdmitReserveMb": "128"
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let loaded = Config::load(dir.path()).unwrap();
+        assert_eq!(loaded.launch.tex_block_mb, "auto");
+        assert_eq!(loaded.launch.copy_admit_reserve_mb, "auto");
+
+        let mut bad = Config::default();
+        bad.launch.tex_block_mb = "512".into();
+        assert!(bad.validate().is_err());
+        bad.launch.tex_block_mb = "128".into();
+        bad.launch.copy_admit_reserve_mb = "99".into();
+        assert!(bad.validate().is_err());
+        bad.launch.copy_admit_reserve_mb = "256".into();
+        assert!(bad.validate().is_ok());
     }
 
     #[test]

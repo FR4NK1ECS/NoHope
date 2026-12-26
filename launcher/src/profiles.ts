@@ -65,6 +65,8 @@ function showProfileEditor(kind: 'create' | 'rename'): void {
   const form = el<HTMLFormElement>('new-profile')
   const input = el<HTMLInputElement>('profile-name')
   if (!form || !input || profileEditBlocked()) return
+  const bar = el('settings-profile-bar')
+  if (bar && !bar.matches(':popover-open')) bar.showPopover?.()
   form.dataset.kind = kind
   input.setAttribute('aria-label', kind === 'rename' ? t('Rename profile') : t('New profile'))
   form.hidden = false
@@ -157,7 +159,14 @@ async function editProfile(action: ProfileOperation): Promise<void> {
     state.settingsLoaded = true
     state.saveFlashText = ''
     clearTrimUndo(true)
-    setNotice()
+    el('settings-profile-bar')?.hidePopover?.()
+    if (action.kind === 'create') {
+      setNotice(t('New profile "{0}" created with default settings.', state.config.activeProfile))
+    } else if (action.kind === 'select') {
+      setNotice(t('Switched to profile: {0}', profileLabel(state.config.activeProfile)))
+    } else {
+      setNotice()
+    }
     views.renderPane()
   } catch (error) {
     setNotice(action.kind === 'export' ? t('Could not export the profile.') : profileError(error), true)
@@ -172,7 +181,14 @@ async function editProfile(action: ProfileOperation): Promise<void> {
     }
     const form = el('new-profile')
     if (form && !form.hidden) el('profile-name')?.focus({ preventScroll: true })
-    else dropdownTarget(el(state.tab === 'Play' ? 'play-profile' : 'settings-profile'))?.focus({ preventScroll: true })
+    else if (state.tab === 'Play') dropdownTarget(el('play-profile'))?.focus({ preventScroll: true })
+    else {
+      const bar = el('settings-profile-bar')
+      const focusTarget = bar?.matches(':popover-open')
+        ? dropdownTarget(el('settings-profile'))
+        : document.querySelector<HTMLElement>('[popovertarget="settings-profile-bar"]')
+      focusTarget?.focus({ preventScroll: true })
+    }
   }
 }
 

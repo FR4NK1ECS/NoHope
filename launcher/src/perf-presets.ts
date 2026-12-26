@@ -1,11 +1,19 @@
 import type { Hardware, LaunchOptions } from './types'
 
-export type PerfPreset = 'cpu-disk-opt' | 'fast-drive-07' | 'vram-save' | 'factory-perf'
+export type PerfPreset = 'vram-12gb-opt' | 'cpu-disk-opt' | 'fast-drive-07' | 'vram-save' | 'factory-perf'
 
 const GIB = 2 ** 30
 
-/** The tuning a preset owns, at its 0.9.2 defaults. Every preset starts here. */
+/** What the presets own, at its 0.9.2 defaults. Every preset starts here. */
 const factory = {
+  console: 'series-s',
+  closeOnLaunch: false,
+  boostGamePriority: false,
+  steadierSound: false,
+  texBlockMb: 'auto',
+  copyAdmitReserveMb: 'auto',
+  textureAsyncUpload: false,
+  uploadTails: false,
   thinCap16t: false,
   pipelineWorkers: 'auto',
   inWorldPipelineWorkers: null,
@@ -55,7 +63,6 @@ function streaming(hardware: Hardware | undefined): Partial<LaunchOptions> {
   const vram = (hardware?.vramBytes ?? 0) / GIB
   const mid = threads >= 14 && threads <= 16
   return {
-    console: 'series-s',
     thinCap16t: mid,
     subrenderWorkers: mid ? 6 : 0,
     dstorageTopologyV2: mid,
@@ -69,14 +76,24 @@ function streaming(hardware: Hardware | undefined): Partial<LaunchOptions> {
 
 export function perfPreset(id: PerfPreset, hardware: Hardware | undefined): Partial<LaunchOptions> {
   switch (id) {
+    // For 12 GB or more: the caller checks it.
+    case 'vram-12gb-opt': {
+      const large = (hardware?.vramBytes ?? 0) >= 15 * GIB
+      return {
+        ...factory, ...streaming(hardware), queueCoalesce: true, closeOnLaunch: true, boostGamePriority: true,
+        slReflexSleep: '1', subrenderWaveBoost: true, subrenderTargetedWake: true,
+        carriers: true, bundleRecordCache: true, asyncClose: true, steadierSound: true,
+        texBlockMb: large ? '256' : '128', keptMipsMb: large ? 2048 : 1536,
+        copyAdmitReserveMb: '256', textureAsyncUpload: true, uploadTails: true,
+      }
+    }
     case 'cpu-disk-opt':
       return { ...factory, ...streaming(hardware), queueCoalesce: true, closeOnLaunch: true, boostGamePriority: true }
     case 'fast-drive-07':
       return { ...factory, ...streaming(hardware), dstorageBarrierPrio: '0', dstorageShield: '0' }
     case 'vram-save':
-      return { ...factory, console: 'series-s', residencyIdleLow: true, rrMenuPlain: true }
+      return { ...factory, residencyIdleLow: true, rrMenuPlain: true }
     case 'factory-perf':
-      // Also what "Less CPU" turns on outside the tuning.
-      return { ...factory, closeOnLaunch: false, boostGamePriority: false }
+      return { ...factory }
   }
 }

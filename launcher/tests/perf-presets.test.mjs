@@ -5,7 +5,7 @@ import { perfPreset } from '../src/perf-presets.ts'
 
 const GIB = 2 ** 30
 const pc = (logicalCores, ram, vram) => ({ logicalCores, ramBytes: ram * GIB, vramBytes: vram * GIB })
-const ids = ['cpu-disk-opt', 'fast-drive-07', 'vram-save', 'factory-perf']
+const ids = ['vram-12gb-opt', 'cpu-disk-opt', 'fast-drive-07', 'vram-save', 'factory-perf']
 
 test('no preset turns the disk cache off, which would also erase it', () => {
   for (const id of ids) for (const hw of [undefined, pc(8, 15.7, 4), pc(16, 31.7, 12), pc(28, 31.7, 8)]) {
@@ -15,7 +15,7 @@ test('no preset turns the disk cache off, which would also erase it', () => {
 
 test('the thread limits are for 14 to 16 threads only', () => {
   for (const [threads, limited] of [[8, false], [12, false], [14, true], [16, true], [20, false], [28, false]]) {
-    for (const id of ['cpu-disk-opt', 'fast-drive-07']) {
+    for (const id of ['vram-12gb-opt', 'cpu-disk-opt', 'fast-drive-07']) {
       const launch = perfPreset(id, pc(threads, 31.7, 8))
       assert.deepEqual([launch.thinCap16t, launch.subrenderWorkers, launch.dstorageTopologyV2, launch.inWorldPipelineWorkers],
         [limited, limited ? 6 : 0, limited, limited ? 1 : null], `${id} ${threads}`)
@@ -40,15 +40,17 @@ test('memory is only given away where there is plenty', () => {
 
 test('each preset replaces the one before it and the reset undoes them all', () => {
   const reset = perfPreset('factory-perf', undefined)
-  for (const id of ids) {
-    const launch = perfPreset(id, pc(16, 31.7, 12))
-    for (const key of Object.keys(reset)) {
-      if (!['closeOnLaunch', 'boostGamePriority'].includes(key)) assert.ok(key in launch, `${id} leaves ${key} behind`)
-    }
-    // The console is a choice of picture quality: the reset does not guess it.
-    for (const key of Object.keys(launch)) assert.ok(key === 'console' || key in reset, `${key} is not undone`)
+  for (const id of ids) assert.deepEqual(Object.keys(perfPreset(id, pc(16, 31.7, 12))).sort(), Object.keys(reset).sort(), id)
+  assert.deepEqual([reset.closeOnLaunch, reset.boostGamePriority, reset.steadierSound, reset.console], [false, false, false, 'series-s'])
+})
+
+test('the 12 GB preset grows with the card', () => {
+  const chosen = vram => {
+    const { texBlockMb, keptMipsMb, copyAdmitReserveMb } = perfPreset('vram-12gb-opt', pc(16, 31.7, vram))
+    return [texBlockMb, keptMipsMb, copyAdmitReserveMb]
   }
-  assert.deepEqual([reset.closeOnLaunch, reset.boostGamePriority, reset.console], [false, false, undefined])
+  assert.deepEqual(chosen(11.9), ['128', 1536, '256'])
+  assert.deepEqual(chosen(15.9), ['256', 2048, '256'])
 })
 
 test('every value is one its own control accepts', () => {

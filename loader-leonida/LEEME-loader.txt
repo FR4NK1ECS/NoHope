@@ -1,0 +1,148 @@
+vodka-loader
+============
+
+Lanzador con panel de ajustes para vodka. Sustituye al lanzador oficial y a
+jugar.cmd. No usa la red, no se actualiza solo y no envía nada.
+Hecho para vodka v0.9.2.
+Necesita .NET Framework 4.6 o superior, que ya viene con Windows 10 y 11.
+
+
+INSTALAR
+--------
+1. Copia vodka-loader.exe en la carpeta de vodka, junto a vodka.exe.
+   En NoHope es la carpeta runtime\.
+   Nota: esta edición es alternativa e independiente de vodka-launcher.exe
+   (no lee launcher-config.json ni sus perfiles). Si quieres compartir tus
+   partidas y caché de shaders con NoHope, define LARP_DATA_DIR y
+   LARP_CACHE_DIR en ajustes.txt y no abras ambos lanzadores a la vez.
+2. Ábrelo con doble clic. Si es la primera vez, te pedirá la carpeta del juego
+   (la que tiene game_scarlett_master.exe). Púlsalo en "Elegir carpeta" y Jugar.
+
+
+STEAM (juego que no es de Steam)
+--------------------------------
+  Destino:                 "C:\Juegos\vodka\vodka-loader.exe"   (tu carpeta de vodka)
+  Iniciar en:              "C:\Juegos\vodka\"
+  Opciones de lanzamiento: vacío
+
+Steam abre el juego directamente, sin ventana, y el overlay funciona.
+Si mantienes pulsado Shift al darle a Jugar en Steam, primero se abre el panel.
+
+
+USO
+---
+  vodka-loader.exe                  Lanza el juego.
+  vodka-loader.exe --ajustes        Abre el panel (botones Guardar, Restaurar, Jugar).
+                                    Útil para un acceso directo "Ajustes de vodka".
+  vodka-loader.exe --solo-mostrar   Escribe en logs\steam.log qué haría, sin abrir el juego.
+  vodka-loader.exe <opciones>       Pasa las opciones a vodka.exe tal cual.
+
+Páginas del panel:
+  Inicio              Carpeta del juego, consola (las matrículas: Series S, Series X
+                      o PS5 Pro) y calidad gráfica (las postales). También muestra
+                      tu gráfica y la consola recomendada para su VRAM.
+  General             Resolución, idioma, presets de DLSS, VSync…
+  Gráficos            Los ajustes de settings.ini (los mismos del menú F10).
+  Mando y teclado     DualSense (gatillos, hápticos), ratón y teclado.
+  DualSense           Las opciones del mando de settings.ini: luz, altavoz,
+                      gatillos, panel táctil y qué pulsa cada botón.
+  Avanzado            Opciones LARP_* poco habituales.
+  Sin probar          Ajustes [untested] de settings.ini.
+  NVIDIA              Memoria para shaders del driver: 1024 MB, 2048 MB o de fábrica.
+  Componentes         Comprueba las DLL contra los hashes de scripts\get-runtimes.ps1.
+  Registros           Abre logs\ y muestra los últimos cierres del juego.
+Pasa el ratón por una opción (o llega a ella con Tab) y a la derecha verás qué
+hace, cuándo se aplica y dónde se guarda. El punto naranja marca las que no están
+en su valor de fábrica. Las páginas largas tienen buscador.
+Teclas: Ctrl+S guarda, Ctrl+F busca.
+
+
+CALIDAD GRÁFICA (LAS POSTALES)
+------------------------------
+Son los cuatro preajustes del lanzador oficial de vodka 0.9.2, con sus mismos
+valores. Los sitios de Leonida son solo el dibujo.
+                               Reescalado    Dibujado  Peatones y tráfico
+  FPS máximos (Port Gellhorn)  Rendimiento      50%        40%   texturas un nivel menos
+  Rendimiento (Los Cayos)      Equilibrado      70%        50%
+  Equilibrado (Grassrivers)    Calidad          80%        75%
+  Calidad     (Vice City)      Calidad         100%       100%
+  - Todos reescalan con DLSS en NVIDIA y con FSR en las demás, y generan
+    fotogramas a 2x: con DLSS si tu gráfica puede y están las DLL de streamline\
+    (y mfg\ en RTX 20/30); si no, con FSR, que necesita la carpeta fsr\.
+  - "Personalizado" es tu propia mezcla. Si eliges un preajuste y te arrepientes,
+    púlsalo y vuelve la que tenías (mientras no cierres el panel).
+  - Son independientes de la consola: puedes combinar cualquiera de las dos.
+  - Abre el juego al menos una vez antes de usarlos: necesitan settings.ini.
+
+
+PERFIL PS5 PRO
+--------------
+Es el tercer perfil de consola del lanzador oficial de vodka 0.9.2. No es la
+versión de PS5 del juego: vodka arranca el mismo juego como Series X, con 48
+ajustes gráficos de settings.ini (reflejos, sombras, texturas, agua…) en los
+valores que eligió el autor de vodka. Con NVIDIA activa además Ray
+Reconstruction (necesita dlss\nvngx_dlssd.dll) y Reflex en boost.
+  - Pide 12 GB de VRAM o más. Con menos el panel avisa en rojo, pero te deja.
+  - Abre el juego al menos una vez antes de elegirlo: necesita settings.ini.
+  - Para quitarlo, elige otra consola y Guardar. Lo que hayas cambiado tú a
+    mano mientras estaba puesto se conserva.
+
+
+ARCHIVOS QUE TOCA (todos en la carpeta de vodka)
+------------------------------------------------
+  ruta-juego.txt               La carpeta del juego. El mismo archivo que usa jugar.cmd.
+  loader.ini                   Consola, saltar intro, MFG y presupuestos de memoria.
+  ajustes.txt  (+ .bak)        Variables LARP_*, una por línea (NOMBRE=valor).
+  data\7952987A\settings.ini   Solo cambia las líneas que modificas en el panel (y
+                               añade las de PS5 Pro o de un preajuste si faltan).
+               (+ .bak)        Si vodka.exe está abierto, no lo toca.
+  RTX40MFG-UI.ini              Solo FirstLaunchMenuShown=1, si usas MFG-Unlocker.
+  logs\steam.log               Salida del juego (la partida anterior: steam.previous.log).
+Antes de guardar settings.ini o ajustes.txt, el panel deja una copia .bak de
+cada uno (se sobrescribe cada vez).
+
+Fuera de esa carpeta solo escribe una cosa: el ajuste de NVIDIA, y solo si
+pulsas su botón. Windows te pedirá permiso de administrador únicamente para
+esa escritura. No toca el registro de Windows ni las variables de entorno del
+sistema: las del juego solo existen mientras está abierto.
+
+
+DESHACER
+--------
+  - Un ajuste: vuelve a abrir el panel y cámbialo, o pulsa "Restaurar valores de
+    fábrica" y luego Guardar. Las variables que el panel no conoce se conservan.
+  - Lo último que guardaste: copia settings.ini.bak sobre settings.ini, o
+    ajustes.txt.bak sobre ajustes.txt.
+  - El ajuste de NVIDIA: página NVIDIA > "De fábrica (512 MB)".
+  - Todo: borra vodka-loader.exe, loader.ini y los .bak, y vuelve a poner
+    jugar.cmd (o el lanzador oficial) en Steam.
+
+
+NOTA SOBRE NVIDIA
+-----------------
+vodka.exe, cada vez que arranca, intenta sumar 1024 MB al valor del perfil.
+  - Con 1024 MB no cambia nada.
+  - Con 2048 MB lo intentaría subir a 3072 MB. Sin permisos de administrador no
+    puede, y solo deja un aviso en su registro.
+No ejecutes "vodka.exe nvprofile" como administrador: lo hacen el lanzador
+oficial y el paso 2b de 1-preparar.cmd, y eso lo dejaría en 3072 MB.
+Con 4 GB de VRAM o menos, empieza por 1024 MB.
+
+
+OTRAS EDICIONES
+---------------
+La de loader\ (0.9.2-opt) es otra: tiene precompilación de shaders, gestor de
+mods y presets de CPU y disco, que esta no tiene. Las dos se llaman
+vodka-loader.exe y usan los mismos archivos. Si guardas con esta, loader.ini
+pierde los ajustes propios de aquella (modo_log, abrir_panel_al_iniciar,
+cerrar_al_lanzar y tema); ajustes.txt y settings.ini se conservan.
+
+
+COMPILAR
+--------
+El .exe no está en el repositorio. Para compilarlo, sin instalar nada, abre una
+consola en esta carpeta y ejecuta:
+  C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /codepage:65001 /target:winexe /platform:x64 /optimize+ /r:System.Windows.Forms.dll /r:System.Drawing.dll /out:vodka-loader.exe vodka-loader.cs
+
+SHA-256 del código:
+B9166FDD6DEED673EF3921B0D65B4BD858D08D897C033E0CE4A78D01A92CAF8C  vodka-loader.cs

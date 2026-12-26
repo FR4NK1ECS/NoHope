@@ -24,7 +24,7 @@ function fixture() {
     definitions: new Map([['frame_rate', { inProfiles: true }], ['controller_speaker', { inProfiles: false }],
       ['controller_remap_cross', { inProfiles: false }], ['controller_remap_circle', { inProfiles: false }]]),
     settingsQueue: Promise.resolve(), configQueue: Promise.resolve(), bindingsQueue: Promise.resolve(),
-    window: { clearTimeout() {} }, document: { querySelectorAll: () => [select] },
+    window: { clearTimeout() {} }, document: { querySelector: () => null, querySelectorAll: () => [select] },
     t: text => text, tx: text => text, el() {}, structuredClone,
     updateSyncPill() {}, updateChrome() {}, refreshSettings() {}, refreshProfileControls() {},
     renderPane() { calls.push('render') }, clearTrimUndo() { calls.push('clear') },
@@ -162,7 +162,8 @@ test('invisible names stay in the editor, while Unicode names keep their shaping
     const name = 'می\u200cخواهم'
     await app.editProfile({ kind, name })
     assert.equal(app.config.activeProfile, name)
-    assert.equal(app.notice, undefined)
+    if (kind === 'create') assert.match(app.notice, /created with default settings/)
+    else assert.equal(app.notice, undefined)
   }
 })
 

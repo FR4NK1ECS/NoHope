@@ -825,8 +825,28 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
     }
     case 'perf-preset': {
       const id = triggerBtn?.dataset.perf as PerfPreset
+      const vramGiB = state.hardware?.vramBytes ? state.hardware.vramBytes / (1024 ** 3) : null
+      if (id === 'vram-12gb-opt') {
+        if (state.hardwarePending || vramGiB === null) {
+          setNotice(
+            t('GPU 12 GB+ preset skipped: GPU VRAM could not be detected yet. Wait a moment or configure values manually in Advanced.'),
+            true,
+          )
+          break
+        }
+        if (vramGiB < 11.5) {
+          setNotice(
+            t('GPU 12 GB+ preset skipped: detected ~{0} GB VRAM. Use VRAM Saver (8 GB) instead.', vramGiB.toFixed(1)),
+            true,
+          )
+          break
+        }
+      }
       Object.assign(state.config.launch, perfPreset(id, state.hardware))
       const msg = t({
+        'vram-12gb-opt': state.config.launch.texBlockMb === '256'
+          ? 'Preset applied: GPU 16 GB+ VRAM (256 MiB heaps, 2048 MiB texture cache, 256 MiB reserve, async uploads + D3D12 close + steady audio).'
+          : 'Preset applied: GPU 12 GB+ VRAM (128 MiB heaps, 1536 MiB texture cache, 256 MiB reserve, async uploads + D3D12 close + steady audio).',
         'cpu-disk-opt': 'Preset applied: Less CPU + Optimized Disk.',
         'fast-drive-07': 'Preset applied: Fast Driving (0.7/0.8 road order).',
         'vram-save': 'Preset applied: VRAM Saver (8 GB).',

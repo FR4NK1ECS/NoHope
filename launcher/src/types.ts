@@ -111,6 +111,11 @@ export interface LaunchOptions {
   bundleRecordCache: boolean
   asyncClose: boolean
   preludeUploads: boolean
+  // NoHope Phase 1: GPU 12 GB+ VRAM tuning
+  texBlockMb: string
+  copyAdmitReserveMb: string
+  textureAsyncUpload: boolean
+  uploadTails: boolean
 }
 
 export interface CpuProcess {

@@ -496,10 +496,14 @@ test('profile operations refresh fit and drop Trim Undo even for identical setti
     Object.assign(app, {
       dropdownTarget: field => field,
       boot: {}, settingsRequest: 7, settingsLoaded: false,
-      updateChrome() {}, el() {}, document: { querySelectorAll: () => [] },
+      updateChrome() {}, el() {}, document: { querySelector: () => null, querySelectorAll: () => [] },
+      t: String, profileLabel: String,
       flushPendingWrites: async () => { calls.push('flush') },
       invoke: async command => { calls.push(command); return [next, values] },
-      setNotice(message) { assert.equal(message, undefined) },
+      setNotice(message, failed) {
+        assert.ok(!failed)
+        assert.equal(!!message, kind === 'select' || kind === 'create')
+      },
       renderPane() {
         calls.push('render')
         app.bar = app.renderFitBar(app.currentFit())

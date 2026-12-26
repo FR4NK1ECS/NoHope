@@ -158,10 +158,11 @@ function renderPerformanceToolkit(): string {
     <div class="vp-panel">
       <div class="vp-panel-head">
         <h3>${tx('NoHope Performance Presets (1-Click)')}</h3>
-        <p>${tx('Sets CPU, disk and streaming options to suit this PC. The first three also select Series S, and the reset leaves the console as it is. Less CPU also closes the launcher on Play.')}</p>
+        <p>${tx('Sets CPU, disk, streaming and VRAM options to suit this PC. All of them, the reset too, select Series S. The first two also close the launcher on Play.')}</p>
       </div>
       <div class="vp-presets">
-        <button type="button" class="btn sm primary" data-action="perf-preset" data-perf="cpu-disk-opt">${tx('Less CPU + Optimized Disk')}</button>
+        <button type="button" class="btn sm primary" data-action="perf-preset" data-perf="vram-12gb-opt">${tx('GPU 12 GB+ VRAM (0% visual loss)')}</button>
+        <button type="button" class="btn sm" data-action="perf-preset" data-perf="cpu-disk-opt">${tx('Less CPU + Optimized Disk')}</button>
         <button type="button" class="btn sm" data-action="perf-preset" data-perf="fast-drive-07">${tx('Fast Driving (0.7/0.8 road order)')}</button>
         <button type="button" class="btn sm" data-action="perf-preset" data-perf="vram-save">${tx('VRAM Saver (8 GB)')}</button>
         <button type="button" class="btn sm ghost" data-action="perf-preset" data-perf="factory-perf">${tx('Reset tuning to 0.9.2 defaults')}</button>
