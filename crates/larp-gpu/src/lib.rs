@@ -106,6 +106,8 @@ pub mod object;
 mod gamedisplay;
 mod outputrate;
 pub mod overlay;
+/// The pad pictured on the title's settings page, after the pad in use.
+pub mod padpicture;
 mod perf_flags;
 pub mod pipeline;
 mod primitive;

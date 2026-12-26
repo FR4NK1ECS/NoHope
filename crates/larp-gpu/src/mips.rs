@@ -126,7 +126,9 @@
 //! gone is kept (the kept side): where it was retired before, at its
 //! handle's release and when a completed change puts another texture in
 //! its place. One the host never made is not kept; one the title's CPU
-//! reads (`cpu_read`) is never named. Loaded handles have no name.
+//! reads (`cpu_read`) is never named, and the picture of the pad
+//! (`crate::padpicture`) loses its name once read ([`Change::not_kept`]).
+//! Loaded handles have no name.
 //!
 //! Where a change is opened ([`hand_out`], [`set_levels`]) the store is
 //! asked for the name at the change's first level. Found (shown, or kept:
@@ -385,6 +387,17 @@ struct Change {
     found_hashes: Option<Arc<Hashes>>,
     /// With [`kept_check`]: the hashes of the pieces its reads brought.
     hashes: Hashes,
+}
+
+impl Change {
+    /// The texture it brings is not to be found again by its name: it is
+    /// retired when the handle lets it go, and the title reads it anew. (A
+    /// texture found in the store is the store's: its name counts its users.)
+    fn not_kept(&mut self) {
+        if !self.found {
+            self.name = None;
+        }
+    }
 }
 
 /// A handle's record.
@@ -1611,6 +1624,9 @@ pub fn landed(into: Destination, ok: bool) {
             r.cpu_image = cpu_image_of(r, &shape);
         }
         let Some(c) = r.changes.iter_mut().find(|c| c.id == id) else { return };
+        if d.pad {
+            c.not_kept();
+        }
         record_pieces(c, new, shape.layout().slices, d.done);
         c.hashes.extend(d.hashes.into_iter().map(|(piece, hash)| (piece, (hash, origin.0, origin.1))));
         c.open -= 1;
@@ -2055,6 +2071,9 @@ struct Detiled {
     /// Asked for ([`kept_check`]): a hash of each piece detiled, (level,
     /// slice).
     hashes: Vec<((u32, u32), u64)>,
+    /// It is the title's picture of the pad (`crate::padpicture`): which
+    /// one goes up depends on the pad in use, so its texture is not kept.
+    pad: bool,
 }
 
 /// A hash of a piece detiled into upload memory at `data` (its footprint's
@@ -2238,6 +2257,7 @@ fn detile(
         misplaced: false,
         cpu: Vec::new(),
         hashes: Vec::new(),
+        pad: false,
     };
     let (layout, shift) = match image {
         Some((layout, shift)) => (layout, *shift),
@@ -2271,6 +2291,8 @@ fn detile(
         d.misplaced = true;
         return d;
     }
+    d.pad = whole && shift == 0 && !cpu && crate::padpicture::is_title_pad(layout, bytes);
+    let picture = if d.pad { crate::padpicture::picture() } else { None };
     // Each piece's footprint in the upload memory, from its start.
     let mut parts = Vec::with_capacity(pieces.len());
     let mut total = 0u64;
@@ -2299,7 +2321,7 @@ fn detile(
     let mut cpu_parts = Vec::new();
     for (level, slice, sub, f, rows, row_bytes, n) in parts {
         let source = (|| {
-            if !gpu || cpu || hashes { return None; }
+            if !gpu || cpu || hashes || picture.is_some() { return None; }
             let m = &layout.mips[(level - shift) as usize];
             if rows != m.height || row_bytes != u64::from(m.width) * u64::from(layout.desc.element_bytes)
                 || f.Footprint.Depth != 1
@@ -2361,6 +2383,16 @@ fn detile(
         if !detile_parts.is_empty() && !crate::texture::detile_into(&r, bytes, data, &detile_parts) {
             add(NOT_DETILED, 1);
             continue;
+        }
+        if let Some(picture) = picture {
+            for &&(_, _, _, f, _, _, n) in &these {
+                // SAFETY: the allocation above reserves n bytes at this
+                // part's offset. No other part overlaps this footprint.
+                let upload = unsafe { std::slice::from_raw_parts_mut(data.add(f.Offset as usize), n as usize) };
+                if !crate::padpicture::write(picture, upload, f.Footprint.RowPitch as usize) {
+                    tracing::warn!(footprint = ?f.Footprint, "settings: the title's picture of the pad stays: no room for ours");
+                }
+            }
         }
         for &&(level, slice, sub, f, rows, row_bytes, _) in &these {
             d.done.push((level, slice));

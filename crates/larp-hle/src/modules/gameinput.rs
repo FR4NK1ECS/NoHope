@@ -468,6 +468,34 @@ pub fn last_input() -> Option<LastInput> {
     LastInput::from_code(LAST_INPUT.load(Ordering::Relaxed))
 }
 
+/// Whether the pad the player holds is a PlayStation one, `input` being what
+/// they use now: with the keyboard or mouse, the pad they used last, else
+/// one that is connected.
+pub fn playstation_pad(input: LastInput) -> bool {
+    playstation_pad_of(input, LastInput::from_code(LAST_PAD.load(Ordering::Relaxed)), playstation_connected())
+}
+
+/// [`playstation_pad`] for the kind of pad used last, with a PlayStation pad
+/// connected or not.
+fn playstation_pad_of(input: LastInput, last_pad: Option<LastInput>, connected: bool) -> bool {
+    let pad = if input == LastInput::KeyboardMouse { last_pad } else { Some(input) };
+    pad.map_or(connected, |pad| pad == LastInput::PlayStationPad)
+}
+
+#[test]
+fn the_pad_held_is_the_one_in_use_or_the_last_one_used() {
+    use LastInput::{KeyboardMouse, Pad, PlayStationPad};
+    for connected in [false, true] {
+        for last in [None, Some(Pad), Some(PlayStationPad)] {
+            assert!(playstation_pad_of(PlayStationPad, last, connected));
+            assert!(!playstation_pad_of(Pad, last, connected));
+        }
+        assert!(playstation_pad_of(KeyboardMouse, Some(PlayStationPad), connected));
+        assert!(!playstation_pad_of(KeyboardMouse, Some(Pad), connected));
+        assert_eq!(playstation_pad_of(KeyboardMouse, None, connected), connected);
+    }
+}
+
 /// Whether the keyboard and mouse are what the player uses now, as the
 /// prompts tell it: the motors then stop ([`PadAside`]) until a pad is
 /// pressed or moved again.
