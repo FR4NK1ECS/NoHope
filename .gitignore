@@ -1,0 +1,69 @@
+# Local playable runtime folder (vodka.exe, DLSS/XeSS DLLs, local configs, logs)
+/runtime/
+
+# Build & package caches
+/target/
+/dist/
+**/target/
+**/dist/
+**/node_modules/
+**/.pnpm-store/
+/launcher/src-tauri/gen/
+/Run-Bench.ps1
+
+# Compiled binaries, archives, logs & crash dumps
+*.log
+*.part
+*.zip
+*.dll
+*.exe
+*.pdb
+*.dmp
+*.mdmp
+*.rpf
+*.xvd
+*.xs
+
+# Local runtime downloads, personal configs & game-derived data
+/D3D12/
+/dlss/
+/dlss-nr-compat/
+/fsr/
+/xess/
+/streamline/
+/mfg/
+/webview/
+/sdl3-license.txt
+/.cache/
+/cache/
+/data/
+/dumps/
+/game/
+/logs/
+/saves/
+/storage/
+launcher-config.json
+launcher-window.json
+.vodka-install.lock
+RTX40MFG-*.ini
+RTXMFG-*.json
+RTXMFG-*.log
+
+# Private developer captures include game-derived data
+*.vkr
+*.vkt
+*.vkt.*.partial
+/replay-output/
+
+# Private instructions, outcomes and generated cache data
+!/AGENTS.md
+/AGENTS.local.md
+/CLAUDE.local.md
+/.agents/local/
+/evals/runs/
+/pipelines/
+/shaders-cache/
+/warm-manifest-v1.bin
+/warm-manifest-v2-*.bin
+/blobs/
+/blobs-*/

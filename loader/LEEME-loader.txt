@@ -1,0 +1,77 @@
+vodka-loader (edición 0.9.2-opt)
+================================
+
+Lanzador ligero en español con panel de ajustes actualizado para VODKA 0.9.2.
+No usa la red, no se actualiza solo y no requiere WebView2 (consume ~0 % CPU
+y mínima RAM; o 0 MB si activas «Cerrar loader al lanzar» fuera de Steam).
+Necesita .NET Framework 4.x (incluido en Windows 10 y 11).
+
+
+PRIMER USO EN vodka-project
+---------------------------
+1. Ejecuta vodka-loader.exe --ajustes (o mantén pulsado Shift al abrirlo).
+2. En «General»:
+   - Carpeta del juego: pulsa «Detectar oficial» o «Examinar…» para elegir la
+     carpeta que contiene game_scarlett_master.exe (en tu SSD C:\).
+   - Partidas (LARP_DATA_DIR): pulsa «Partidas oficiales» si quieres enlazar
+     tus partidas actuales sin copiarlas, o «Portable» para usar data\ aquí.
+   - Caché/shaders (LARP_CACHE_DIR): déjalo en «Portable» (cache\ en D:\) para
+     no ocupar espacio en C:\.
+3. En «Rendimiento y Disco»:
+   - Pulsa el preset «SSD casi lleno + 32 GB RAM + 16T» (o «Conducción rápida
+     (pistas 0.7/0.8)» si quieres comparar el comportamiento previo de pistas).
+   - Pulsa «Guardar».
+   - (Recomendado) Pulsa «Precompilar shaders ahora» (modo Equilibrado) para
+     compilar los shaders antes de jugar y evitar picos de CPU en partida.
+4. Pulsa «Jugar».
+
+
+USO POR LÍNEA DE COMANDOS
+-------------------------
+  vodka-loader.exe                  Abre el panel si abrir_panel_al_iniciar=1
+                                    (defecto), o lanza directo en modo Steam.
+  vodka-loader.exe --jugar          Lanza el juego directo sin abrir el panel.
+  vodka-loader.exe --ajustes        Abre siempre el panel de configuración.
+  vodka-loader.exe --solo-mostrar   Escribe logs\steam.log sin abrir vodka.exe.
+  vodka-loader.exe --sin-esperar    Lanza vodka.exe y cierra el loader al instante
+                                    (0 % CPU / 0 MB RAM; no usar con Steam).
+  vodka-loader.exe <opciones>       Pasa las opciones a vodka.exe tal cual.
+
+
+PESTAÑAS DEL PANEL
+------------------
+  General               Juego, partidas (LARP_DATA_DIR), caché (LARP_CACHE_DIR),
+                        hardware detectado, 24 resoluciones 0.9.2, monitor
+                        (LARP_DISPLAY), presets DLSS 0.9.2, modo de log y tema.
+  Rendimiento y Disco   Presets en 1 clic, botón Precompilar shaders, control
+                        de CPU (16 hilos), DirectStorage, caché RAM/disco y VRAM.
+  Mando y audio         DualSense (USB/Bluetooth), ratón (alto polling) y audio.
+  Gráficos (F10)        Ajustes de settings.ini.
+  Avanzado              Opciones gráficas y del motor de VODKA 0.9.0–0.9.2.
+  Sin probar            Ajustes [untested] de settings.ini.
+  Mods                  Activar/desactivar .dll/.asi sin borrarlos y LARP_MODS_DIR.
+  NVIDIA                Shader heap (0x001ABC0F): 1024 MB, 2048 MB o fábrica.
+  Componentes           Verifica SHA-256 contra scripts\get-runtimes.ps1 + DLSS 5.
+  Registros             Analizador de rendimiento (hitches/CPU/streaming), visor
+                        de steam.log y últimos cierres (crashes.log).
+
+Usa la barra superior «Buscar ajuste» para saltar rápido a cualquier opción.
+
+
+ARCHIVOS QUE TOCA (todos en D:\pisco-proyect\vodka-project\)
+------------------------------------------------------------
+  ruta-juego.txt            Carpeta del juego.
+  loader.ini                Consola, saltar intro, MFG, modo_log, cerrar_al_lanzar, tema.
+  ajustes.txt (+ .bak)      Variables LARP_*.
+  <LARP_DATA_DIR>\7952987A\settings.ini (+ .bak)
+  RTX40MFG-UI.ini           Solo FirstLaunchMenuShown=1 si usas MFG-Unlocker.
+  logs\steam.log            Salida de vodka.exe (anterior: steam.previous.log).
+
+
+SHA-256 (compilado en vodka-project)
+------------------------------------
+BA7AD606C4F582A74529224DD3C89EABF4CE0701D13D2537694193A2F4D69269  vodka-loader.exe
+F5814541842FA87CA5DC0FF33186C37F559B41A6CB6E5147FCD519E36D70A4DB  vodka-loader.cs
+
+Compilar de nuevo (sin instalar nada):
+  C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /warn:4 /codepage:65001 /target:winexe /platform:x64 /optimize+ /r:System.Windows.Forms.dll /r:System.Drawing.dll /out:vodka-loader.exe vodka-loader.cs
