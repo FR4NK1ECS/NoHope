@@ -20,6 +20,7 @@ Lanzador personalizado **100 % local y sin red** (basado en Tauri + Rust + TypeS
   - `LARP_BUNDLE_RECORD_CACHE` (Caché de bundles de descriptores)
   - `LARP_ASYNC_CLOSE` (Cierre asíncrono de listas D3D12)
   - `LARP_PRELUDE_UPLOADS` (Subidas rápidas en cola gráfica)
+- **Mando de PS5 en el menú:** con un DualSense en uso, **Settings → Control Scheme** muestra un DualSense en vez del mando de Xbox. Va dentro de `vodka.exe`, no del launcher: hace falta un `vodka.exe` compilado con este cambio.
 
 ## Requisitos para compilar (Windows)
 

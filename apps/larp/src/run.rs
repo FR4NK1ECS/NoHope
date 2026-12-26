@@ -276,8 +276,10 @@ pub fn run(
         if let Some(b) = larp_game::identify(&hash) {
             match selected {
                 SelectedPrompts::Auto => {
-                    use larp_hle::modules::gameinput::{LastInput, auto_prompt_input};
-                    let input = auto_prompt_input();
+                    use larp_hle::modules::gameinput::{LastInput, auto_prompt_input, playstation_pad};
+                    let input = std::sync::Arc::new(auto_prompt_input());
+                    let held = input.clone();
+                    larp_gpu::padpicture::show_when(Box::new(move || playstation_pad(held())));
                     let pick: larp_game::prompts::hook::Pick = Box::new(move || match input() {
                         LastInput::KeyboardMouse => Some(Style::KeyCaps),
                         LastInput::PlayStationPad => Some(Style::PlayStation),
@@ -301,6 +303,7 @@ pub fn run(
                         Style::PlayStation => "PlayStation symbols",
                         Style::KeyCaps => "Keyboard key caps",
                     };
+                    larp_gpu::padpicture::show_when(Box::new(move || style == Style::PlayStation));
                     let pick: larp_game::prompts::hook::Pick = Box::new(move || Some(style));
                     // SAFETY: image is mapped and no title threads run yet.
                     match unsafe {

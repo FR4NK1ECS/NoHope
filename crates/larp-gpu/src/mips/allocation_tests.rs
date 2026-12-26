@@ -146,6 +146,33 @@ fn unresolved_growth_holds_the_fifo_until_allocation_is_known() {
     assert_base(&store, &r, &old, &hashes);
 }
 
+// The picture of the pad (`crate::padpicture`): which one goes up depends on
+// the pad in use, so the next hand-out must read it again.
+#[test]
+fn a_texture_not_to_be_kept_is_shown_and_then_gone() {
+    for keep in [true, false] {
+        let mut store = Store::default();
+        let mut r = texture_2d();
+        let levels = levels_of(&r);
+        let hosted = Arc::downgrade(&fresh(&mut r, (BASE.first, levels)));
+        if !keep {
+            r.changes[0].not_kept();
+        }
+        advance_with(&mut store, HANDLE, &mut r, |_, _, _, _, _, _| {});
+        assert!(r.shown_whole && r.shown.is_some());
+        assert_eq!(r.shown_name, keep.then_some(BASE));
+        assert_eq!(store.by_name.contains_key(&BASE), keep);
+        r.shown = None;
+        assert_eq!(hosted.upgrade().is_some(), keep, "held by the store alone");
+    }
+    // One the store gave keeps its name, which its release needs.
+    let mut r = texture_2d();
+    fresh(&mut r, (BASE.first, 7));
+    r.changes[0].found = true;
+    r.changes[0].not_kept();
+    assert_eq!(r.changes[0].name, Some(BASE));
+}
+
 #[test]
 fn full_read_repairs_an_incomplete_initial_texture_at_the_expected_base() {
     for mut r in [texture_2d(), texture_array()] {
