@@ -428,9 +428,9 @@ export const launchFields: LaunchFieldMeta[] = [
   {
     key: 'slReflexSleep',
     label: 'Force Reflex Sleep with DLSS FG 3x/4x',
-    description: 'By default Auto disables slReflexSleep when using the MFG unlocker. Force (1) enables it to cut input latency with DLSS FG 3x/4x (LARP_SL_REFLEX_SLEEP).',
+    description: 'Auto skips slReflexSleep while the MFG unlocker is running, where forcing it (1) measured 16.7 ms stalls. Force it only with native DLSS FG (LARP_SL_REFLEX_SLEEP).',
     control: 'select',
-    choices: [['auto', 'Auto'], ['1', 'Force (1 — lower MFG latency)'], ['0', 'Off (0)']],
+    choices: [['auto', 'Auto'], ['1', 'Force (1 — native FG only)'], ['0', 'Off (0)']],
   },
   {
     key: 'subrenderWaveBoost',
@@ -471,16 +471,16 @@ export const launchFields: LaunchFieldMeta[] = [
   {
     key: 'texBlockMb',
     label: 'Texture Heap Block Size (D3D12MA)',
-    description: 'Size of VRAM heaps created for streamed textures (LARP_TEX_BLOCK_MB). On 12 GB GPUs Auto falls back to 64 MiB because Windows budget is ~11 GB; 128 MiB cuts D3D12 heap creations in half while driving (use 256 MiB only on 16 GB+ GPUs).',
+    description: 'Size of VRAM heaps created for streamed textures (LARP_TEX_BLOCK_MB). Auto fits it to the free VRAM (64 MiB on 12 GB GPUs). Larger heaps are created less often but leave more VRAM unused.',
     control: 'select',
-    choices: [['auto', 'Auto'], ['64', '64 MiB'], ['128', '128 MiB (12 GB+ VRAM)'], ['256', '256 MiB (16 GB+ VRAM)']],
+    choices: [['auto', 'Auto'], ['64', '64 MiB'], ['128', '128 MiB (16 GB+ VRAM)'], ['256', '256 MiB (24 GB+ VRAM)']],
   },
   {
     key: 'copyAdmitReserveMb',
     label: 'VRAM Copy Admission Reserve',
-    description: 'Replaces the dynamic feature reserve subtracted before spilling buffer copies to system RAM / PCIe (LARP_COPY_ADMIT_RESERVE_MB). Only raises the VRAM copy limit over Auto when DLSS FG, RR, NR or Frame Warp are active (without them Auto already reserves 0 MiB); avoid 0 MiB on 12 GB cards if stacking RR + NR + 4x FG.',
+    description: 'Replaces the dynamic feature reserve subtracted before spilling buffer copies to system RAM / PCIe (LARP_COPY_ADMIT_RESERVE_MB). Auto follows DLSS FG, RR, NR and Frame Warp (0 MiB without them). A fixed value does not, and can overfill the VRAM of a 12 GB card when they are on.',
     control: 'select',
-    choices: [['auto', 'Auto'], ['256', '256 MiB (12 GB+ VRAM)'], ['0', '0 MiB (Max VRAM copies — 12–16 GB+)']],
+    choices: [['auto', 'Auto'], ['256', '256 MiB'], ['0', '0 MiB (Max VRAM copies — 16 GB+)']],
   },
   {
     key: 'textureAsyncUpload',

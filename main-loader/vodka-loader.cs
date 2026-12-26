@@ -1378,7 +1378,7 @@ static class NoHopePreset
         }
         if (id != "vram-12gb-opt" && id != "cpu-disk-opt" && id != "fast-drive-07") return values;
 
-        // En Auto a propósito: LARP_DSTORAGE_CACHE_GB (0 borra lo guardado; el Test de PC lo pone
+        // En Auto a propósito: LARP_DSTORAGE_CACHE_GB (0 borra lo guardado: PanelForm lo pone solo
         // si la caché está en un HDD), LARP_PIPELINE_WORKERS («medium» es la mitad de los hilos sin
         // mirar la memoria, y puede ser más que Auto) y LARP_SUBRENDER_WORKERS (ya son 8 con 16 hilos).
         values["LARP_STREAM_SPEED_RULE"] = "soft";
@@ -1453,7 +1453,7 @@ class Opt
             "Auto elige 64 MiB en 12 GB (y baja a 32 MiB si quedan < 4 GiB libres) o 128 MiB en > 12 GB útiles. Forzar 128 MiB en 12 GB desperdicia VRAM varada.",
             null, "=Auto (recomendado)", "64=64 MiB", "128=128 MiB (16 GB+ VRAM)", "256=256 MiB (24 GB+ VRAM)").In("GPU 12 GB+ VRAM (Fase 1 · 0 % pérdida visual)"),
         O("Rendimiento", "LARP_KEPT_MIPS_MB", "Caché de mips de texturas en VRAM (MiB)",
-            "Auto (512 MiB en 12 GB) ahorra ~1 GB de VRAM frente a 1536 MiB y evita spill a RAM con MFG 4x/6x, Series X o 1440p.",
+            "Auto (hasta 512 MiB) ahorra ~1 GB de VRAM frente a 1536 MiB y evita spill a RAM con MFG 4x/6x, Series X o 1440p.",
             @"^[1-9]\d*$", "=Auto (512 MiB recomendado)", "512=512 MiB", "1024=1024 MiB", "1536=1536 MiB", "2048=2048 MiB (16 GB+)").In("GPU 12 GB+ VRAM (Fase 1 · 0 % pérdida visual)"),
         O("Rendimiento", "LARP_COPY_ADMIT_RESERVE_MB", "Reserva de copias en VRAM vs PCIe",
             "Auto calcula la reserva dinámica según DLSS FG/RR/NR (768 MiB con MFG 4x/6x, hasta 2304 MiB apilado). Fijar cualquier valor manual anula esa reserva dinámica y puede causar spill a RAM.",
@@ -1528,7 +1528,7 @@ class Opt
             "Limita los lectores primarios de DirectStorage en CPUs de 14–16 hilos para reducir contención con el render.",
             null, No, Yes).In("Disco, DirectStorage y streaming"),
         O("Rendimiento", "LARP_DSTORAGE_CACHE_GB", "Caché BCPack de DirectStorage en disco (GB)",
-            "Auto (16 GB) es óptimo en SSD y persiste entre sesiones (respeta 10 % libre en disco). Usa 0 si tu caché está en HDD para evitar tirones de I/O (aviso: arrancar con 0 vacía data.bin).",
+            "Auto (16 GB) es óptimo en SSD y persiste entre sesiones (deja siempre espacio libre en el disco). Usa 0 si tu caché está en HDD para evitar tirones de I/O (aviso: arrancar con 0 vacía data.bin).",
             Integer, "=Auto (16 GB · óptimo SSD)", "0=0 GB (recomendado en HDD)", "2=2 GB", "4=4 GB", "8=8 GB", "16=16 GB").In("Disco, DirectStorage y streaming"),
         O("Rendimiento", "LARP_DSTORAGE_WORKERS", "Hilos lectores de DirectStorage",
             "Número explícito de hilos de lectura DirectStorage (1–16).",
@@ -5083,9 +5083,13 @@ class PanelForm : Form
         return true;
     }
 
+    readonly bool cacheOnHdd = PcAnalyzer.TryDetectHdd(Program.CacheDir()) == true;
+
     Dictionary<string, string> PresetTuning(string id)
     {
-        return NoHopePreset.Tuning(id, Environment.ProcessorCount, PcAnalyzer.ReadRamTotalGb(), Best == null ? 0 : Best.VramGb);
+        Dictionary<string, string> values = NoHopePreset.Tuning(id, Environment.ProcessorCount, PcAnalyzer.ReadRamTotalGb(), Best == null ? 0 : Best.VramGb);
+        if (cacheOnHdd && id != "factory-perf") values["LARP_DSTORAGE_CACHE_GB"] = "0";   // como el Test de PC: en un HDD da tirones
+        return values;
     }
 
     string DetectNoHopePreset() { return noHopePresetBtns.Keys.FirstOrDefault(id => MatchesPresetMap(PresetTuning(id))) ?? ""; }
@@ -5182,11 +5186,14 @@ class PanelForm : Form
     {
         if (!string.Equals(activeProfile, ProfileStore.DefaultName, StringComparison.OrdinalIgnoreCase)) return "";
         if (!fields.Any(f => f.Default != null && !ProfileStore.LocalKeys.Contains(f.Key) && f.Store != "ruta" && f.Get() != f.Default)) return "";
-        string same = ProfileStore.ListNames().Skip(1).FirstOrDefault(p => ProfileStore.Holds(p, fields));
-        if (same != null) return same;
         int n = 1;
-        while (ProfileStore.Exists("Perfil " + n) || next.Equals("Perfil " + n, StringComparison.OrdinalIgnoreCase)) n++;
-        try { ProfileStore.Save("Perfil " + n, fields); }
+        try
+        {
+            string same = ProfileStore.ListNames().Skip(1).FirstOrDefault(p => ProfileStore.Holds(p, fields));
+            if (same != null) return same;
+            while (ProfileStore.Exists("Perfil " + n) || next.Equals("Perfil " + n, StringComparison.OrdinalIgnoreCase)) n++;
+            ProfileStore.Save("Perfil " + n, fields);
+        }
         catch (Exception e)
         {
             MessageBox.Show("No se cambia de perfil: no se pudo guardar lo que hay en «" + ProfileStore.DefaultName + "». " + e.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);

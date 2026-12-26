@@ -59,7 +59,8 @@ PÁGINAS DEL PANEL
                     precompilar shaders y secciones plegables de controles internos.
                     Los presets se ajustan a los hilos, la RAM y la VRAM del PC.
                     Si pulsaste uno en NoHope v0.1.1 o antes, vuelve a pulsarlo:
-                    dejaba la caché de disco a 0, que borra lo guardado.
+                    dejaba la caché de disco a 0, que borra lo guardado. Ahora
+                    solo la apagan si está en un disco mecánico (HDD).
                     «Predeterminado» es siempre el de fábrica: lo que cambies en él
                     se guarda como «Perfil 1» al pasar a otro.
   General           Resolución, idioma, DLSS, Correcciones (Sonido más estable,
@@ -85,4 +86,4 @@ PÁGINAS DEL PANEL
 
 
 SHA-256 del código:
-3386C5B6AA728664A99FDEE622CC150D38E58E4386F1D1ABAF841351070F6686  vodka-loader.cs
+6588F1EFF4D1152AF3C31CE2D35DE65A99E9F8787032BE68B16FE0DB39A04BE6  vodka-loader.cs
