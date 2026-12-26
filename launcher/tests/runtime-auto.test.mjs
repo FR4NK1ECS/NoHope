@@ -81,6 +81,22 @@ function fixture(missing = ['streamline']) {
   return s
 }
 
+test('Play looks at the setup again after waiting for the last writes', async () => {
+  for (const failed of [false, true]) {
+    const s = fixture([])
+    s.boot.platform.requiredChecks = ['setup']
+    s.setupChecks = []
+    await s.start()
+    let waits = 0
+    s.flushPendingWrites = async () => {
+      if (++waits === 2 && failed) s.setupChecks.push({ id: 'setup', status: 'bad' })
+    }
+    await s.launchProcess('play')
+    assert.equal(waits, 2)
+    assert.deepEqual(s.calls, failed ? [] : ['start_process'])
+  }
+})
+
 test('nothing is ever chosen for an automatic download', () => {
   const s = fixture(['agility', 'sdl', 'dlss', 'fsr', 'xess', 'streamline', 'mfg'])
   for (const trigger of ['startup', 'change', 'play']) assert.deepEqual(s.ids(trigger), [])

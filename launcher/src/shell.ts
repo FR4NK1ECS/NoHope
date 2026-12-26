@@ -844,13 +844,10 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
       drawSettingsTabContent()
       try {
         const res = await invoke<GameModeResult>('game_mode_cleanup')
-        if (res.closedCount > 0) {
-          setNotice(t('Game Mode freed CPU: closed {0} process(es) ({1}).', String(res.closedCount), res.apps.join(', ')))
-        } else if (res.leftOpen.length > 0) {
-          setNotice(t('Game Mode left these open because they may have unsaved work: {0}.', res.leftOpen.join(', ')))
-        } else {
-          setNotice(t('Game Mode: no heavy background apps were running.'))
-        }
+        const notices = []
+        if (res.closedCount > 0) notices.push(t('Game Mode freed CPU: closed {0} process(es) ({1}).', String(res.closedCount), res.apps.join(', ')))
+        if (res.leftOpen.length > 0) notices.push(t('Game Mode left these open. Check whether they need an answer: {0}.', res.leftOpen.join(', ')))
+        setNotice(notices.join(' ') || t('Game Mode: no heavy background apps were running.'))
         state.cpuProcesses = await invoke<CpuProcess[]>('top_cpu_processes')
       } catch (err) {
         state.cpuScanError = String(err)

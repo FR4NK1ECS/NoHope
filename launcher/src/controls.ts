@@ -215,7 +215,7 @@ export const launchFields: LaunchFieldMeta[] = [
   {
     key: 'closeOnLaunch',
     label: 'Close Launcher On Play',
-    description: 'Exits the launcher and WebView2 once vodka.exe has started (0 MB RAM and 0% CPU in the background). The game’s log goes to logs\\game.log, and the power plan option has no effect.',
+    description: 'Exits the launcher and WebView2 once vodka.exe has started (0 MB RAM and 0% CPU in the background). The game’s log goes to logs\\game.log. Playtime is not counted, later crashes are not explained and the power plan option has no effect.',
     control: 'toggle',
   },
   {
@@ -384,7 +384,7 @@ export const launchFields: LaunchFieldMeta[] = [
   {
     key: 'dstorageCacheGb',
     label: 'DirectStorage Cache Cap',
-    description: 'Decoded game data kept on disk so the processor does not decode it again. The game already leaves free space on the drive. 0 erases what is stored and makes the CPU work more.',
+    description: 'Decoded game data kept on disk for later visits. The game already leaves free space on the drive. 0 erases what is stored and writes no more.',
     control: 'integer',
     min: 0,
     placeholder: '16',
@@ -399,7 +399,7 @@ export const launchFields: LaunchFieldMeta[] = [
   {
     key: 'pipelineWorkers',
     label: 'Startup Pipeline Threads',
-    description: 'Controls shader compilation threads at startup (LARP_PIPELINE_WORKERS). Medium or Low reduces 100% CPU spikes.',
+    description: 'Shader compilation threads at startup (LARP_PIPELINE_WORKERS). Auto fits this PC’s memory. Low, Medium and High are a quarter, half and three quarters of the processor’s threads, which can be more than Auto.',
     control: 'select',
     choices: [['auto', 'Auto'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['max', 'Max']],
   },
@@ -459,7 +459,7 @@ export const launchFields: LaunchFieldMeta[] = [
   {
     key: 'asyncClose',
     label: 'Async D3D12 List Close',
-    description: 'Leave off: in VODKA’s own test on an RTX 3070 (driving, 6C/12T) it gave 3.7% less FPS and 27.9% worse stutter. Moves D3D12 list Close() calls to a dedicated worker (LARP_ASYNC_CLOSE=1).',
+    description: 'Leave off: in VODKA’s own test of version 0.7.7 on an RTX 3070 (driving, 6C/12T) it gave 3.7% less FPS and 27.9% longer slow frames (p99). Moves D3D12 list Close() calls to a dedicated worker (LARP_ASYNC_CLOSE=1).',
     control: 'toggle',
   },
   {

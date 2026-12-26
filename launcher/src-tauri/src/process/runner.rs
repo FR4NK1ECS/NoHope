@@ -529,8 +529,12 @@ impl Runner {
             }
             // A game that fails at once needs the launcher to say so.
             let until = Instant::now() + STARTUP_WATCH;
-            while Instant::now() < until {
+            loop {
                 let cancelled = self.active.lock().unwrap().cancelled;
+                // A game asked to stop is watched until it is gone.
+                if !cancelled && Instant::now() >= until {
+                    break;
+                }
                 if let Some(exit) = running.poll(cancelled)? {
                     output.installation.reaped();
                     self.check_cancelled()?;

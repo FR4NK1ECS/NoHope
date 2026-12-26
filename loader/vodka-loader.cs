@@ -787,7 +787,7 @@ class Opt
 
         // ---- RENDIMIENTO Y DISCO (NUEVA PESTAÑA 0.9.2) ----
         O("Rendimiento", "CPU y micro-tirones", "LARP_THIN_CAP_16T", "Limitar traductores en 14–16 hilos", "Reduce traductores de listas GPU de 8 a 6 en CPUs de 14–16 hilos (ej. Ryzen 8C/16T) para dejar margen a subrender y streaming. Muy recomendado.", null, No, Yes),
-        O("Rendimiento", "CPU y micro-tirones", "LARP_PIPELINE_WORKERS", "Hilos de pipelines (arranque)", "Controla cuántos hilos compilan shaders al iniciar. «medium» o «low» evita picos al 100 % de CPU.", @"^(low|medium|high|max|[1-9]\d*)$",
+        O("Rendimiento", "CPU y micro-tirones", "LARP_PIPELINE_WORKERS", "Hilos de pipelines (arranque)", "Hilos que compilan shaders al iniciar. Por defecto se ajustan a la memoria del PC; low, medium y high son un cuarto, la mitad y tres cuartos de los hilos, que pueden ser más.", @"^(low|medium|high|max|[1-9]\d*)$",
             "=Por defecto", "low=Bajo (low)", "medium=Medio (medium)", "high=Alto (high)", "max=Máximo (max)"),
         O("Rendimiento", "CPU y micro-tirones", "LARP_IN_WORLD_PIPELINE_WORKERS", "Hilos de pipelines en partida", "Máximo de hilos compilando shaders mientras juegas (defecto 2 en 16T). Bajarlo a 1 o 2 evita picos de CPU al conducir.", PositiveInt,
             "=Por defecto", "1=1 (mínimo consumo CPU)", "2=2 (equilibrado)", "3=3"),
@@ -801,8 +801,8 @@ class Opt
             "=Por defecto (auto)", "auto=Automático", "never=Nunca (never)", "always=Siempre (always)"),
         O("Rendimiento", "CPU y micro-tirones", "LARP_QUEUE_COALESCE", "Agrupar envíos de cola GPU", "Experimental (0.9.0): agrupa envíos en la cola GPU para reducir trabajo de CPU en el hilo de envío.", null, No, Yes),
 
-        O("Rendimiento", "Disco, DirectStorage y carga de pistas", "LARP_DSTORAGE_CACHE_GB", "Caché BCPack en disco (GB)", "Datos ya descomprimidos en cache\\dstorage (hasta 16 GB, dejando siempre espacio libre) para que la CPU no los descomprima otra vez. «0» BORRA lo guardado y no escribe más: solo si te falta espacio.", Integer,
-            "=Por defecto (16 GB)", "0=0 GB (borra lo guardado, más CPU)", "4=4 GB", "8=8 GB", "16=16 GB"),
+        O("Rendimiento", "Disco, DirectStorage y carga de pistas", "LARP_DSTORAGE_CACHE_GB", "Caché BCPack en disco (GB)", "Datos ya descomprimidos en cache\\dstorage (hasta 16 GB, dejando siempre espacio libre) para las próximas visitas. «0» BORRA lo guardado y no escribe más: solo si te falta espacio.", Integer,
+            "=Por defecto (16 GB)", "0=0 GB (borra lo guardado)", "4=4 GB", "8=8 GB", "16=16 GB"),
         O("Rendimiento", "Disco, DirectStorage y carga de pistas", "LARP_DSTORAGE_STORE_ZLIB", "Caché Zlib en disco", "En 0.9.0+ viene desactivada porque causaba congelamientos al llenarse. En 0.7/0.8 venía activa. Déjala apagada si el disco tiene poco espacio o es lento.", null,
             "=Por defecto (No)", "0=No", "1=Sí (estilo 0.7/0.8)"),
         O("Rendimiento", "Disco, DirectStorage y carga de pistas", "LARP_DSTORAGE_ZLIB_ROTATE", "Rotación de caché Zlib", "Solo aplica si activas Caché Zlib en disco. «0» detiene nuevas escrituras al llegar al tope y evita congelamientos.", null,
@@ -1245,6 +1245,19 @@ static class Runtimes
 // Analizador de logs\steam.log para diagnosticar tirones, CPU, disco/streaming y crashes.
 static class LogAnalyzer
 {
+    // Con el loader cerrado al lanzar, el juego puede estar escribiendo el registro.
+    public static List<string> ReadLines(string path)
+    {
+        var lines = new List<string>();
+        using (var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+        using (var reader = new StreamReader(file, Encoding.UTF8))
+        {
+            string line;
+            while ((line = reader.ReadLine()) != null) lines.Add(line);
+        }
+        return lines;
+    }
+
     public static string Analyze(string logPath)
     {
         if (!File.Exists(logPath)) return "No existe " + logPath + ".\r\nEjecuta el juego al menos una vez para generar el registro.";
@@ -1254,7 +1267,7 @@ static class LogAnalyzer
         string buildLine = null;
         var highlights = new List<string>();
 
-        foreach (string line in File.ReadAllLines(logPath, Encoding.UTF8))
+        foreach (string line in ReadLines(logPath))
         {
             if (buildLine == null && line.IndexOf("vodka build", StringComparison.OrdinalIgnoreCase) >= 0) buildLine = line.Trim();
             if (line.IndexOf("hitch: frame interval", StringComparison.OrdinalIgnoreCase) >= 0)
@@ -2053,7 +2066,7 @@ class PanelForm : Form
         foreach (string k in perfKeys) SetField(k, "");
 
         // La caché de disco solo se apaga en el preset del SSD casi lleno: ponerla
-        // a 0 borra lo guardado y obliga a la CPU a descomprimirlo otra vez.
+        // a 0 borra lo guardado.
         // Los límites de hilos son para 14-16 hilos: con más, los quitarían.
         int hilos = Environment.ProcessorCount;
         bool hilos16 = hilos >= 14 && hilos <= 16;
@@ -2076,7 +2089,7 @@ class PanelForm : Form
         {
             SetField("LARP_DSTORAGE_STORE_ZLIB", "0");
             SetField("LARP_INFLATE_CACHE_MB", cacheRam);
-            SetField("LARP_KEPT_MIPS_MB", "768");
+            if (gpus.Any(g => g.VramGb >= 11)) SetField("LARP_KEPT_MIPS_MB", "768");
             if (hilos16) SetField("LARP_DSTORAGE_TOPOLOGY_V2", "1");
             SetField("LARP_DSTORAGE_BARRIER_PRIO", "0");
             SetField("LARP_DSTORAGE_SHIELD", "0");
@@ -2092,9 +2105,8 @@ class PanelForm : Form
                 SetField("LARP_THIN_CAP_16T", "1");
                 SetField("LARP_SUBRENDER_WORKERS", "6");
                 SetField("LARP_DSTORAGE_TOPOLOGY_V2", "1");
+                SetField("LARP_IN_WORLD_PIPELINE_WORKERS", "1");
             }
-            SetField("LARP_PIPELINE_WORKERS", "medium");
-            SetField("LARP_IN_WORLD_PIPELINE_WORKERS", "1");
             SetField("LARP_FRAME_PACING", "1");
             SetField("LARP_PRESENT_GATE", "1");
             SetField("LARP_REFLEX_CPU_SLEEP", "auto");
@@ -2463,9 +2475,14 @@ class PanelForm : Form
     void BuildLogs()
     {
         var page = Page("Registros");
-        string steamLog = Path.Combine(Program.Here, @"logs\steam.log");
+        // El de la última partida: con «Cerrar loader al lanzar» es juego.log.
+        Func<string> ultimo = delegate
+        {
+            string steam = Path.Combine(Program.Here, @"logs\steam.log"), juego = Path.Combine(Program.Here, @"logs\juego.log");
+            return File.Exists(juego) && File.GetLastWriteTimeUtc(juego) > File.GetLastWriteTimeUtc(steam) ? juego : steam;
+        };
         string crashes = Path.Combine(Program.DataDir(), @"7952987A\crashes.log");
-        Paragraph(page, "Salida del juego: logs\\steam.log (anterior: steam.previous.log). Cierres: " + crashes + ".", pal.Muted);
+        Paragraph(page, "Salida del juego: logs\\steam.log, o juego.log con «Cerrar loader al lanzar» (anteriores: *.previous.log). Cierres: " + crashes + ".", pal.Muted);
         int y = Y(page);
         var text = new TextBox
         {
@@ -2475,12 +2492,12 @@ class PanelForm : Form
             BackColor = pal.Surface, ForeColor = pal.Text, BorderStyle = BorderStyle.FixedSingle,
         };
         EventHandler showCrashes = delegate { text.Text = LastCrashes(Path.Combine(Program.DataDir(), @"7952987A\crashes.log"), 10); };
-        EventHandler showSteam = delegate { text.Text = TailFile(steamLog, 180); };
-        EventHandler analyze = delegate { text.Text = LogAnalyzer.Analyze(steamLog); };
+        EventHandler showSteam = delegate { text.Text = TailFile(ultimo(), 180); };
+        EventHandler analyze = delegate { text.Text = LogAnalyzer.Analyze(ultimo()); };
 
         page.Controls.Add(Btn("Abrir carpeta logs", 10, y, 145, delegate { Program.OpenFolder(Path.Combine(Program.Here, "logs")); }));
         page.Controls.Add(Btn("Analizar rendimiento", 163, y, 165, analyze));
-        page.Controls.Add(Btn("Ver último steam.log", 336, y, 160, showSteam));
+        page.Controls.Add(Btn("Ver último registro", 336, y, 160, showSteam));
         page.Controls.Add(Btn("Ver últimos cierres", 504, y, 150, showCrashes));
         page.Controls.Add(text);
         tabs.SelectedIndexChanged += (s, e) => { if (tabs.SelectedTab == page && text.Text == "") analyze(s, e); };
@@ -2489,9 +2506,9 @@ class PanelForm : Form
     static string TailFile(string path, int maxLines)
     {
         if (!File.Exists(path)) return "No existe " + path + ".";
-        string[] lines = File.ReadAllLines(path, Encoding.UTF8);
-        int skip = Math.Max(0, lines.Length - maxLines);
-        return (skip > 0 ? "[Mostrando las últimas " + maxLines + " de " + lines.Length + " líneas]\r\n\r\n" : "")
+        List<string> lines = LogAnalyzer.ReadLines(path);
+        int skip = Math.Max(0, lines.Count - maxLines);
+        return (skip > 0 ? "[Mostrando las últimas " + maxLines + " de " + lines.Count + " líneas]\r\n\r\n" : "")
             + string.Join("\r\n", lines.Skip(skip).ToArray());
     }
 

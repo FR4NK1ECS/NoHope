@@ -158,7 +158,7 @@ function renderPerformanceToolkit(): string {
     <div class="vp-panel">
       <div class="vp-panel-head">
         <h3>${tx('NoHope Performance Presets (1-Click)')}</h3>
-        <p>${tx('Sets CPU, disk and streaming options to suit this PC. The first three also select Series S, and the reset leaves the console as it is.')}</p>
+        <p>${tx('Sets CPU, disk and streaming options to suit this PC. The first three also select Series S, and the reset leaves the console as it is. Less CPU also closes the launcher on Play.')}</p>
       </div>
       <div class="vp-presets">
         <button type="button" class="btn sm primary" data-action="perf-preset" data-perf="cpu-disk-opt">${tx('Less CPU + Optimized Disk')}</button>

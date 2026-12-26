@@ -43,8 +43,11 @@ const factory = {
  * fewer Topology v2 adds readers. Without a known size of RAM or VRAM the
  * game keeps choosing its own.
  *
- * The disk cache stays on: a cap of 0 also erases what is stored, and the
- * processor then decodes the same data again on every visit.
+ * The threads that compile shaders at startup stay on auto: the game fits them
+ * to the memory, while "medium" is half of the processor's threads whatever
+ * the memory is, which with 16 or more is not fewer.
+ *
+ * The disk cache stays on: a cap of 0 also erases what is stored.
  */
 function streaming(hardware: Hardware | undefined): Partial<LaunchOptions> {
   const threads = hardware?.logicalCores ?? 0
@@ -56,9 +59,7 @@ function streaming(hardware: Hardware | undefined): Partial<LaunchOptions> {
     thinCap16t: mid,
     subrenderWorkers: mid ? 6 : 0,
     dstorageTopologyV2: mid,
-    // A fixed count also turns off the game's own check of free memory.
-    pipelineWorkers: ram >= 23 ? 'medium' : 'auto',
-    inWorldPipelineWorkers: 1,
+    inWorldPipelineWorkers: mid ? 1 : null,
     // Windows reports a little less than what is installed.
     inflateCacheMb: ram >= 30 ? 2048 : ram >= 23 ? 1024 : null,
     keptMipsMb: vram >= 11 ? 1024 : null,

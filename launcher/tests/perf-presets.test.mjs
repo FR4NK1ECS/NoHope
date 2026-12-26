@@ -17,22 +17,25 @@ test('the thread limits are for 14 to 16 threads only', () => {
   for (const [threads, limited] of [[8, false], [12, false], [14, true], [16, true], [20, false], [28, false]]) {
     for (const id of ['cpu-disk-opt', 'fast-drive-07']) {
       const launch = perfPreset(id, pc(threads, 31.7, 8))
-      assert.deepEqual([launch.thinCap16t, launch.subrenderWorkers, launch.dstorageTopologyV2], [limited, limited ? 6 : 0, limited], `${id} ${threads}`)
+      assert.deepEqual([launch.thinCap16t, launch.subrenderWorkers, launch.dstorageTopologyV2, launch.inWorldPipelineWorkers],
+        [limited, limited ? 6 : 0, limited, limited ? 1 : null], `${id} ${threads}`)
+      // "medium" is half of the threads: more than the game's own 6 to 8 from 16 on.
+      assert.equal(launch.pipelineWorkers, 'auto', `${id} ${threads}`)
     }
   }
 })
 
 test('memory is only given away where there is plenty', () => {
   const chosen = hw => {
-    const { inflateCacheMb, pipelineWorkers, keptMipsMb } = perfPreset('cpu-disk-opt', hw)
-    return [inflateCacheMb, pipelineWorkers, keptMipsMb]
+    const { inflateCacheMb, keptMipsMb } = perfPreset('cpu-disk-opt', hw)
+    return [inflateCacheMb, keptMipsMb]
   }
-  assert.deepEqual(chosen(pc(16, 31.7, 12)), [2048, 'medium', 1024])
-  assert.deepEqual(chosen(pc(16, 31.2, 8)), [2048, 'medium', null])
-  assert.deepEqual(chosen(pc(8, 23.7, 4)), [1024, 'medium', null])
-  assert.deepEqual(chosen(pc(16, 15.7, 8)), [null, 'auto', null])
-  assert.deepEqual(chosen({ logicalCores: 16, vramBytes: null }), [null, 'auto', null])
-  assert.deepEqual(chosen(undefined), [null, 'auto', null])
+  assert.deepEqual(chosen(pc(16, 31.7, 12)), [2048, 1024])
+  assert.deepEqual(chosen(pc(16, 31.2, 8)), [2048, null])
+  assert.deepEqual(chosen(pc(8, 23.7, 4)), [1024, null])
+  assert.deepEqual(chosen(pc(16, 15.7, 8)), [null, null])
+  assert.deepEqual(chosen({ logicalCores: 16, vramBytes: null }), [null, null])
+  assert.deepEqual(chosen(undefined), [null, null])
 })
 
 test('each preset replaces the one before it and the reset undoes them all', () => {
