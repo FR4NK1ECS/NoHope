@@ -54,14 +54,31 @@ pub(super) fn apply_truekeys_compat(
 }
 
 pub(super) fn overlay_theme_env(theme: &config::Theme) -> String {
-    let mut parts = Vec::with_capacity(1 + theme.colors.len());
-    // Keep the in-game F9/F10 overlay in stock VODKA styling when using the launcher's crimson theme.
-    let preset = if theme.preset == "crimson" && theme.colors.is_empty() {
-        "ember"
+    let mut parts = Vec::with_capacity(16 + theme.colors.len());
+    // Send full NoHope Black + Intense Crimson tokens to vodka.exe's F9/F10 overlay.
+    if theme.preset == "crimson" {
+        parts.push("obsidian".to_owned());
+        for (k, v) in [
+            ("bg", "#09090a"),
+            ("bg-elevated", "#121113"),
+            ("surface", "#1c1a1e"),
+            ("surface-hover", "#2a2226"),
+            ("border", "#3a1c24"),
+            ("border-strong", "#46434a"),
+            ("fg", "#f7f5f6"),
+            ("fg-muted", "#b8aeb2"),
+            ("fg-subtle", "#7e757a"),
+            ("accent", "#dc142c"),
+            ("accent-fg", "#ffffff"),
+            ("ok", "#4ade80"),
+            ("warn", "#fbbf24"),
+            ("danger", "#ff6b7a"),
+        ] {
+            parts.push(format!("{k}={v}"));
+        }
     } else {
-        theme.preset.as_str()
-    };
-    parts.push(preset.to_owned());
+        parts.push(theme.preset.clone());
+    }
     for (key, value) in &theme.colors {
         parts.push(format!("{key}={value}"));
     }
@@ -141,6 +158,10 @@ pub(super) const MANAGED_LARP_ENV_KEYS: &[&str] = &[
     "LARP_BUNDLE_RECORD_CACHE",
     "LARP_ASYNC_CLOSE",
     "LARP_PRELUDE_UPLOADS",
+    "LARP_TEX_BLOCK_MB",
+    "LARP_COPY_ADMIT_RESERVE_MB",
+    "LARP_TEXTURE_ASYNC_UPLOAD",
+    "LARP_UPLOAD_TAILS",
 ];
 
 /// A `LARP_*` variable (its name in upper case) the launcher owns: cleared before each launch
@@ -689,6 +710,19 @@ fn build_for_adapter(
     }
     if launch.prelude_uploads {
         child.env("LARP_PRELUDE_UPLOADS", "1");
+    }
+    // NoHope Phase 1: GPU 12 GB+ VRAM tuning (0% visual loss, only emitted when non-default).
+    if matches!(launch.tex_block_mb.as_str(), "64" | "128" | "256") {
+        child.env("LARP_TEX_BLOCK_MB", &launch.tex_block_mb);
+    }
+    if matches!(launch.copy_admit_reserve_mb.as_str(), "0" | "256") {
+        child.env("LARP_COPY_ADMIT_RESERVE_MB", &launch.copy_admit_reserve_mb);
+    }
+    if launch.texture_async_upload {
+        child.env("LARP_TEXTURE_ASYNC_UPLOAD", "1");
+    }
+    if launch.upload_tails {
+        child.env("LARP_UPLOAD_TAILS", "1");
     }
 
     if kind == Kind::Shaders {

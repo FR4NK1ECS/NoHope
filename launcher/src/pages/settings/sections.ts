@@ -47,6 +47,7 @@ export const groups: Partial<Record<SettingsTab, Group[]>> = {
   advanced: [
     ['CPU & frame pacing', ['thinCap16t', 'subrenderWorkers', 'pipelineWorkers', 'inWorldPipelineWorkers', 'queueCoalesce', 'presentGate', 'reflexCpuSleep', 'slReflexSleep', 'subrenderWaveBoost', 'subrenderTargetedWake', 'subrenderSkipYield', 'thinAdaptiveShed', 'thinSpinUs']],
     ['Internal D3D12 Acceleration (0% visual loss)', ['carriers', 'bundleRecordCache', 'asyncClose', 'preludeUploads']],
+    ['GPU 12 GB+ VRAM (0% visual loss)', ['texBlockMb', 'copyAdmitReserveMb', 'textureAsyncUpload', 'uploadTails']],
     ['Disk & streaming', ['dstorageCacheGb', 'inflateCacheMb', 'keptMipsMb', 'dstorageTopologyV2', 'dstorageWorkers', 'streamSpeedRule', 'adaptiveMipLimits', 'dstorageBarrierPrio', 'dstorageShield', 'dstorageStoreZlib']],
     ['VRAM & driver stability', ['residencyIdleLow', 'rrMenuPlain', 'd3d12BgMode', 'cardBudget', 'streamBudget', 'mipBias']],
     ['Rendering', ['dlssInt8', 'frame_warp_reach', 'scaling_mode', 'taa', 'motion_blur_scale', 'motion_blur_limit']],

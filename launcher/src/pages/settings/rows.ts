@@ -161,7 +161,8 @@ function renderPerformanceToolkit(): string {
         <p>${tx('Applies tested CPU, disk, and driving streaming settings for VODKA 0.9.2 immediately.')}</p>
       </div>
       <div class="vp-presets">
-        <button type="button" class="btn sm primary" data-action="perf-preset" data-perf="cpu-disk-opt">${tx('Less CPU + Optimized Disk (16T / 32 GB)')}</button>
+        <button type="button" class="btn sm primary" data-action="perf-preset" data-perf="vram-12gb-opt">${tx('GPU 12 GB+ VRAM (0% visual loss)')}</button>
+        <button type="button" class="btn sm" data-action="perf-preset" data-perf="cpu-disk-opt">${tx('Less CPU + Optimized Disk (16T / 32 GB)')}</button>
         <button type="button" class="btn sm" data-action="perf-preset" data-perf="fast-drive-07">${tx('Fast Driving (0.7/0.8 road order)')}</button>
         <button type="button" class="btn sm" data-action="perf-preset" data-perf="vram-save">${tx('VRAM Saver (8 GB)')}</button>
         <button type="button" class="btn sm ghost" data-action="perf-preset" data-perf="factory-perf">${tx('Reset tuning to 0.9.2 defaults')}</button>

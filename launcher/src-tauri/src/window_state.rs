@@ -1448,7 +1448,7 @@ mod tests {
 
     #[test]
     fn windows_frame_uses_valid_bg_or_preset_regardless_of_panel_color() {
-        assert_eq!(caption_colorref_and_dark(None), (0x000a_0b0c, true));
+        assert_eq!(caption_colorref_and_dark(None), (0x000a_0909, true));
         let mut custom = Theme {
             preset: "paper".into(),
             colors: Default::default(),

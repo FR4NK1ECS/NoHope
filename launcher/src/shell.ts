@@ -824,8 +824,26 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
     }
     case 'perf-preset': {
       const id = triggerBtn?.dataset.perf ?? ''
+      const vramGiB = state.hardware?.vramBytes ? state.hardware.vramBytes / (1024 ** 3) : null
+      if (id === 'vram-12gb-opt') {
+        if (state.hardwarePending || vramGiB === null) {
+          setNotice(
+            t('GPU 12 GB+ preset skipped: GPU VRAM could not be detected yet. Wait a moment or configure values manually in Advanced.'),
+            true,
+          )
+          break
+        }
+        if (vramGiB < 11.5) {
+          setNotice(
+            t('GPU 12 GB+ preset skipped: detected ~{0} GB VRAM. Use VRAM Saver (8 GB) instead.', vramGiB.toFixed(1)),
+            true,
+          )
+          break
+        }
+      }
       const L = state.config.launch
-      // Reset VODKA-PROJECT tuning fields to 0.9.2 defaults first
+      // Reset NoHope tuning fields to 0.9.2 defaults first so presets never leak state
+      L.console = 'series-s'
       L.thinCap16t = false
       L.pipelineWorkers = 'auto'
       L.inWorldPipelineWorkers = null
@@ -839,6 +857,13 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
       L.bundleRecordCache = false
       L.asyncClose = false
       L.preludeUploads = false
+      L.texBlockMb = 'auto'
+      L.copyAdmitReserveMb = 'auto'
+      L.textureAsyncUpload = false
+      L.uploadTails = false
+      L.steadierSound = false
+      L.closeOnLaunch = false
+      L.boostGamePriority = false
       L.presentGate = 'default'
       L.subrenderSkipYield = false
       L.thinAdaptiveShed = false
@@ -856,7 +881,36 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
       L.dstorageCacheGb = null
       L.keptMipsMb = null
       let msg = t('Performance tuning reset to 0.9.2 defaults.')
-      if (id === 'cpu-disk-opt') {
+      if (id === 'vram-12gb-opt') {
+        const is16Plus = vramGiB !== null && vramGiB >= 15.0
+        L.console = 'series-s'
+        L.thinCap16t = true
+        L.subrenderWorkers = 6
+        L.pipelineWorkers = 'medium'
+        L.inWorldPipelineWorkers = 1
+        L.queueCoalesce = true
+        L.dstorageTopologyV2 = true
+        L.dstorageCacheGb = 0
+        L.inflateCacheMb = 2048
+        L.streamSpeedRule = 'soft'
+        L.slReflexSleep = '1'
+        L.subrenderWaveBoost = true
+        L.subrenderTargetedWake = true
+        L.carriers = true
+        L.bundleRecordCache = true
+        L.asyncClose = true
+        L.steadierSound = true
+        L.texBlockMb = is16Plus ? '256' : '128'
+        L.keptMipsMb = is16Plus ? 2048 : 1536
+        L.copyAdmitReserveMb = '256'
+        L.textureAsyncUpload = true
+        L.uploadTails = true
+        L.closeOnLaunch = true
+        L.boostGamePriority = true
+        msg = is16Plus
+          ? t('Preset applied: GPU 16 GB+ VRAM (256 MiB heaps, 2048 MiB texture cache, 256 MiB reserve, async uploads + D3D12 close + steady audio).')
+          : t('Preset applied: GPU 12 GB+ VRAM (128 MiB heaps, 1536 MiB texture cache, 256 MiB reserve, async uploads + D3D12 close + steady audio).')
+      } else if (id === 'cpu-disk-opt') {
         L.console = 'series-s'
         L.thinCap16t = true
         L.subrenderWorkers = 6

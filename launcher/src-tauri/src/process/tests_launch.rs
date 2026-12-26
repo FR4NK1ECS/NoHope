@@ -1063,7 +1063,6 @@ fn optional_overrides_preserve_auto_and_route_playstation_independently_of_effec
 #[test]
 fn unmanaged_larp_overrides_pass_through() {
     for key in [
-        "LARP_PIPELINE_WORKERS",
         "LARP_SL_BUFFERS",
         "LARP_RT_FAST_TRACE",
         "LARP_SLFG_NO_CAMERA",

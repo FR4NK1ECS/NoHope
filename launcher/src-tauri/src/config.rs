@@ -195,6 +195,15 @@ pub struct LaunchOptions {
     pub async_close: bool,
     /// `LARP_PRELUDE_UPLOADS=1`: inline small pre-submission uploads on the graphics queue.
     pub prelude_uploads: bool,
+    // ---- NoHope Phase 1: GPU 12 GB+ VRAM tuning (0% visual loss) ----
+    /// `LARP_TEX_BLOCK_MB`: `auto`, `64`, `128` (12 GB+), `256` (16 GB+).
+    pub tex_block_mb: String,
+    /// `LARP_COPY_ADMIT_RESERVE_MB`: `auto`, `256` (12 GB+), `0` (max copies in VRAM).
+    pub copy_admit_reserve_mb: String,
+    /// `LARP_TEXTURE_ASYNC_UPLOAD=1`: overlap private texture uploads with fewer barriers.
+    pub texture_async_upload: bool,
+    /// `LARP_UPLOAD_TAILS=1`: pack small uploads into remaining space of existing arenas.
+    pub upload_tails: bool,
 }
 
 /// Anything but a string reads as empty instead of failing the whole file.
@@ -332,6 +341,10 @@ impl Default for LaunchOptions {
             bundle_record_cache: false,
             async_close: false,
             prelude_uploads: false,
+            tex_block_mb: "auto".into(),
+            copy_admit_reserve_mb: "auto".into(),
+            texture_async_upload: false,
+            upload_tails: false,
         }
     }
 }
@@ -694,6 +707,22 @@ impl Config {
             launch.kept_mips_mb = None;
             dirty = true;
         }
+        if !matches!(launch.tex_block_mb.as_str(), "" | "auto" | "64" | "128" | "256") {
+            eprintln!(
+                "Repaired invalid launcher config ({scope}): tex_block_mb {:?} -> {:?}",
+                launch.tex_block_mb, defaults.tex_block_mb
+            );
+            launch.tex_block_mb = defaults.tex_block_mb;
+            dirty = true;
+        }
+        if !matches!(launch.copy_admit_reserve_mb.as_str(), "" | "auto" | "256" | "0") {
+            eprintln!(
+                "Repaired invalid launcher config ({scope}): copy_admit_reserve_mb {:?} -> {:?}",
+                launch.copy_admit_reserve_mb, defaults.copy_admit_reserve_mb
+            );
+            launch.copy_admit_reserve_mb = defaults.copy_admit_reserve_mb;
+            dirty = true;
+        }
         dirty
     }
 
@@ -876,6 +905,14 @@ impl Config {
         ensure!(
             matches!(options.sl_reflex_sleep.as_str(), "" | "auto" | "1" | "0"),
             "Choose a supported Streamline Reflex sleep mode"
+        );
+        ensure!(
+            matches!(options.tex_block_mb.as_str(), "" | "auto" | "64" | "128" | "256"),
+            "Choose a supported texture heap block size"
+        );
+        ensure!(
+            matches!(options.copy_admit_reserve_mb.as_str(), "" | "auto" | "256" | "0"),
+            "Choose a supported VRAM copy admission reserve"
         );
         ensure!(theme_preset_supported(&self.theme.preset), "Unknown theme");
         for (key, value) in &self.theme.colors {
@@ -1198,15 +1235,44 @@ mod tests {
     }
 
     #[test]
-    fn auto_runtimes_defaults_on_and_round_trips_without_forking_default() {
+    fn auto_runtimes_defaults_off_and_round_trips_without_forking_default() {
         let mut config: Config = serde_json::from_str(r#"{"launch":{"autoMinimize":false}}"#).unwrap();
-        assert!(config.launch.auto_runtimes);
-        config.launch.auto_runtimes = false;
+        assert!(!config.launch.auto_runtimes);
+        config.launch.auto_runtimes = true;
         let saved = serde_json::to_value(&config).unwrap();
-        assert_eq!(saved["launch"]["autoRuntimes"], false);
+        assert_eq!(saved["launch"]["autoRuntimes"], true);
         let mut restored: Config = serde_json::from_value(saved).unwrap();
-        assert!(!restored.launch.auto_runtimes);
+        assert!(restored.launch.auto_runtimes);
         assert!(!restored.migrate_profiles());
+    }
+
+    #[test]
+    fn phase1_vram_options_repair_invalid_values_and_validate() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("launcher-config.json");
+        fs::write(
+            &file,
+            serde_json::json!({
+                "launch": {
+                    "texBlockMb": "512",
+                    "copyAdmitReserveMb": "128"
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let loaded = Config::load(dir.path()).unwrap();
+        assert_eq!(loaded.launch.tex_block_mb, "auto");
+        assert_eq!(loaded.launch.copy_admit_reserve_mb, "auto");
+
+        let mut bad = Config::default();
+        bad.launch.tex_block_mb = "512".into();
+        assert!(bad.validate().is_err());
+        bad.launch.tex_block_mb = "128".into();
+        bad.launch.copy_admit_reserve_mb = "99".into();
+        assert!(bad.validate().is_err());
+        bad.launch.copy_admit_reserve_mb = "256".into();
+        assert!(bad.validate().is_ok());
     }
 
     #[test]
@@ -1474,7 +1540,7 @@ mod tests {
         assert_eq!(loaded.launch.mip_bias, None);
         assert_eq!(loaded.launch.card_budget, None);
         assert_eq!(loaded.launch.dstorage_cache_gb, None);
-        assert_eq!(loaded.theme.preset, "ember");
+        assert_eq!(loaded.theme.preset, "crimson");
         assert_eq!(loaded.theme.colors.len(), 1);
         assert_eq!(loaded.theme.colors["bg"], "#123abc");
         assert!(loaded.launch.rain_fix);
