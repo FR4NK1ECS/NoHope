@@ -57,6 +57,11 @@ PÁGINAS DEL PANEL
                     / Eliminar), presets de 1 clic NoHope (incluido GPU 12 GB+
                     VRAM con guardia de seguridad >= 11.5 GiB), Test de PC (BETA),
                     precompilar shaders y secciones plegables de controles internos.
+                    Los presets se ajustan a los hilos, la RAM y la VRAM del PC.
+                    Si pulsaste uno en la v0.1.1 o antes, vuelve a pulsarlo: dejaba
+                    la caché de disco a 0, que borra lo guardado.
+                    «Predeterminado» es siempre el de fábrica: lo que cambies en él
+                    se guarda como «Perfil 1» al pasar a otro.
   General           Resolución, idioma, DLSS, Rain Fix, audio estable DualSense,
                     comportamiento del cargador, plan de energía Alto Rendimiento
                     (cuando está activo espera al cierre del juego para restaurar
@@ -72,8 +77,10 @@ PÁGINAS DEL PANEL
   Sin probar        Sección [untested] de settings.ini.
   NVIDIA            Tamaño de caché de shaders del driver (con UAC solo al escribir).
   Componentes       Verifica hashes SHA-256 de DLLs locales.
-  Registros         Abre logs\ y muestra últimos cierres de crashes.log.
+  Registros         Abre logs\ y muestra últimos cierres de crashes.log. La salida
+                    del juego queda en steam.log, o en juego.log con «Cerrar
+                    cargador al lanzar».
 
 
 SHA-256 del código:
-A6F10AE45E15BCF4A891D6BAC6712C0169A004399036E5A6B2EDAA72FC9024D7  vodka-loader.cs
+916C64BE057AD6BB9910D82E79100AE7D160AE84ACD5EC12DB52E97818EE0D1C  vodka-loader.cs

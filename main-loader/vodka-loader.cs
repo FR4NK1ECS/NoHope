@@ -38,6 +38,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
+using Microsoft.Win32.SafeHandles;
 
 static class Program
 {
@@ -66,6 +67,7 @@ static class Program
 
     [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
     [DllImport("kernel32.dll")] static extern int GetOEMCP();
+    [DllImport("kernel32.dll")] static extern bool SetStdHandle(int which, SafeFileHandle handle);
 
     [STAThread]
     static int Main(string[] args)
@@ -76,6 +78,7 @@ static class Program
             if (args.Length == 2 && args[0] == "--nvidia") return Nvidia.Write(args[1]);
 
             Application.EnableVisualStyles();
+            if (!VodkaRunning()) SystemTools.PowerPlanGuard.Restore();
             var bootOptions = LoaderIni.Load();
             bool forcePlay = false, detachedFlag = false;
             bool panel = (GetAsyncKeyState(0x10) & 0x8000) != 0;   // Shift pulsado ahora mismo
@@ -136,6 +139,7 @@ static class Program
 
         env["SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD"] = "0";
         env["SDL_GAMECONTROLLER_IGNORE_DEVICES"] = "";
+        env["NO_COLOR"] = "1";   // sin códigos de color en los registros ni al precompilar
 
         string ajustesPath = Path.Combine(Here, "ajustes.txt");
         if (File.Exists(ajustesPath))
@@ -269,6 +273,7 @@ static class Program
             psi.StandardOutputEncoding = new UTF8Encoding(false);
             psi.StandardErrorEncoding = new UTF8Encoding(false);
         }
+        else SendOutputTo(Path.Combine(logs, "juego.log"), Path.Combine(logs, "juego.previous.log"), psi);
 
         int code = 0;
         try
@@ -289,7 +294,6 @@ static class Program
                 }
                 if (detached)
                 {
-                    if (powerGuard != null) powerGuard.Keep();
                     WriteHeader("NoHope: vodka.exe lanzado en segundo plano (PID " + p.Id + "); cerrando cargador.");
                     CloseLog();
                     return 0;
@@ -309,6 +313,26 @@ static class Program
         WriteHeader("NoHope: vodka.exe terminó con código " + code);
         CloseLog();
         return code;
+    }
+
+    // Sin cargador que lea su salida, el juego la escribe directamente en este archivo.
+    // No con LARP_LOG_FILE: el motor no la admite dentro de una copia del código (NoHope\runtime).
+    static FileStream gameOutput;   // abierto hasta salir: el juego hereda su identificador al arrancar
+
+    static void SendOutputTo(string path, string previous, ProcessStartInfo psi)
+    {
+        try
+        {
+            if (File.Exists(path)) File.Copy(path, previous, true);
+            gameOutput = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete | FileShare.Inheritable);
+            SetStdHandle(-11, gameOutput.SafeFileHandle);
+            SetStdHandle(-12, gameOutput.SafeFileHandle);
+            // .NET solo le pasa las dos salidas de este proceso si se redirige alguna de las tres.
+            psi.RedirectStandardInput = true;
+            WriteHeader("NoHope: la salida del juego va a " + path);
+        }
+        catch (IOException e) { WriteHeader("NoHope: el juego se queda sin registro: " + e.Message); }
+        catch (UnauthorizedAccessException e) { WriteHeader("NoHope: el juego se queda sin registro: " + e.Message); }
     }
 
     static void Set(string name, string value)
@@ -590,9 +614,10 @@ static class SystemTools
     public sealed class PowerPlanGuard : IDisposable
     {
         const string HighPerfGuid = "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c";
-        string previous;
 
-        PowerPlanGuard(string prev) { previous = prev; }
+        // El plan al que volver, en disco mientras se juega: si el cargador o el PC se
+        // apagan antes, se devuelve al abrirlo de nuevo. vodka-launcher.exe usa el mismo archivo.
+        static string Note { get { return Path.Combine(Program.Here, "power-plan-to-restore.txt"); } }
 
         static string RunPowerCfg(string args)
         {
@@ -620,23 +645,43 @@ static class SystemTools
             return m.Success ? m.Value.ToLowerInvariant() : null;
         }
 
+        // null si no se pudo leer, anotar o cambiar el plan: se queda como estaba.
         public static PowerPlanGuard Activate()
         {
-            string prev = ExtractGuid(RunPowerCfg("/getactivescheme"));
-            if (prev == HighPerfGuid) return new PowerPlanGuard(null);
-            return RunPowerCfg("/setactive " + HighPerfGuid) != null ? new PowerPlanGuard(prev) : null;
+            string previous = ExtractGuid(RunPowerCfg("/getactivescheme"));
+            if (previous == null) return null;
+            if (previous == HighPerfGuid) return new PowerPlanGuard();
+            try { File.WriteAllText(Note, previous); }
+            catch (IOException) { return null; }
+            catch (UnauthorizedAccessException) { return null; }
+            if (RunPowerCfg("/setactive " + HighPerfGuid) != null) return new PowerPlanGuard();
+            Forget();
+            return null;
         }
 
-        public void Keep() { previous = null; }
-
-        public void Dispose()
+        // Devuelve el plan anotado, si lo hay y no se ha elegido otro desde entonces.
+        public static void Restore()
         {
-            if (!string.IsNullOrEmpty(previous))
+            string previous;
+            try
             {
-                RunPowerCfg("/setactive " + previous);
-                previous = null;
+                if (!File.Exists(Note)) return;
+                previous = ExtractGuid(File.ReadAllText(Note));
             }
+            catch (IOException) { return; }
+            catch (UnauthorizedAccessException) { return; }
+            string now = ExtractGuid(RunPowerCfg("/getactivescheme"));
+            if (previous == null || now != null && now != HighPerfGuid || RunPowerCfg("/setactive " + previous) != null) Forget();
         }
+
+        static void Forget()
+        {
+            try { File.Delete(Note); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+
+        public void Dispose() { Restore(); }
     }
 }
 
@@ -1300,6 +1345,56 @@ class Preset
     }
 }
 
+// Lo que pone cada preset de 1 clic en un PC con esos hilos, esa RAM y esa VRAM (en GB,
+// 0 si no se saben). Lo demás de PanelForm.NoHopeTuningKeys queda de fábrica.
+// La misma tabla que launcher/src/perf-presets.ts.
+static class NoHopePreset
+{
+    public static Dictionary<string, string> Tuning(string id, int threads, double ramGb, double vramGb)
+    {
+        var values = new Dictionary<string, string>();
+        if (id == "vram-save")
+        {
+            values["LARP_RESIDENCY_IDLE_LOW"] = "1";
+            values["LARP_RR_MENU_PLAIN"] = "1";
+        }
+        if (id != "vram-12gb-opt" && id != "cpu-disk-opt" && id != "fast-drive-07") return values;
+
+        // LARP_PIPELINE_WORKERS se queda en Auto: «medium» es la mitad de los hilos sin mirar la
+        // memoria, y puede ser más que Auto. Y LARP_DSTORAGE_CACHE_GB también: 0 borra lo guardado.
+        values["LARP_STREAM_SPEED_RULE"] = "soft";
+        if (threads >= 14 && threads <= 16)
+        {
+            // Con más hilos estos límites se los quitarían al juego.
+            values["LARP_THIN_CAP_16T"] = "1";
+            values["LARP_SUBRENDER_WORKERS"] = "6";
+            values["LARP_IN_WORLD_PIPELINE_WORKERS"] = "1";
+            values["LARP_DSTORAGE_TOPOLOGY_V2"] = "1";
+        }
+        // Windows da algo menos de memoria de la instalada.
+        if (ramGb >= 23) values["LARP_INFLATE_CACHE_MB"] = ramGb >= 30 ? "2048" : "1024";
+        if (vramGb >= 11) values["LARP_KEPT_MIPS_MB"] = "1024";
+
+        if (id == "fast-drive-07")
+        {
+            values["LARP_DSTORAGE_BARRIER_PRIO"] = "0";
+            values["LARP_DSTORAGE_SHIELD"] = "0";
+            return values;
+        }
+        values["LARP_QUEUE_COALESCE"] = "1";
+        if (id == "cpu-disk-opt") return values;
+
+        // Para 12 GB o más: lo comprueba quien lo pone.
+        bool is16Plus = vramGb >= 15.0;
+        values["LARP_TEX_BLOCK_MB"] = is16Plus ? "256" : "128";
+        values["LARP_KEPT_MIPS_MB"] = is16Plus ? "2048" : "1536";
+        values["LARP_COPY_ADMIT_RESERVE_MB"] = "256";
+        foreach (string key in new[] { "LARP_TEXTURE_ASYNC_UPLOAD", "LARP_UPLOAD_TAILS", "LARP_SL_REFLEX_SLEEP", "LARP_SUBRENDER_WAVE_BOOST",
+            "LARP_SUBRENDER_TARGETED_WAKE", "LARP_CARRIERS", "LARP_BUNDLE_RECORD_CACHE", "LARP_ASYNC_CLOSE" }) values[key] = "1";
+        return values;
+    }
+}
+
 // Una opción del panel que no está en settings.ini: una variable LARP_* de
 // ajustes.txt, o una opción del propio loader (loader.ini). Valores y textos
 // sacados del código de vodka v0.9.2.
@@ -1375,7 +1470,7 @@ class Opt
             "Número de hilos de grabación de comandos. 6 es el punto dulce en CPUs de 8 núcleos / 16 hilos.",
             null, "=Por defecto", "5=5", "6=6 (recomendado 8C/16T)", "7=7", "8=8").In("CPU, hilos y sincronización"),
         O("Rendimiento", "LARP_PIPELINE_WORKERS", "Hilos de shaders al arranque",
-            "Cuántos hilos usa vodka para preparar pipelines al iniciar (Medium evita congelar el PC en 16T).",
+            "Hilos que compilan shaders al iniciar. En Auto se ajustan a la memoria del PC; Bajo, Medio y Alto son un cuarto, la mitad y tres cuartos de los hilos, que pueden ser más.",
             null, "=Auto", "low=Bajo", "medium=Medio", "high=Alto", "max=Máximo").In("CPU, hilos y sincronización"),
         O("Rendimiento", "LARP_IN_WORLD_PIPELINE_WORKERS", "Hilos de shaders en partida",
             "Tope de hilos compilando shaders mientras juegas (1 evita tirones al conducir).",
@@ -1413,8 +1508,8 @@ class Opt
             "Limita los lectores primarios de DirectStorage en CPUs de 14–16 hilos para reducir contención con el render.",
             null, No, Yes).In("Disco, DirectStorage y streaming"),
         O("Rendimiento", "LARP_DSTORAGE_CACHE_GB", "Caché de DirectStorage en disco (GB)",
-            "0 desactiva el crecimiento de caché DirectStorage en SSD (útil para ahorrar espacio y escrituras).",
-            Integer, "=Por defecto", "0=0 GB (sin caché extra en disco)", "2=2 GB", "4=4 GB", "8=8 GB", "16=16 GB").In("Disco, DirectStorage y streaming"),
+            "Datos ya descomprimidos en cache\\dstorage (hasta 16 GB, dejando siempre espacio libre) para las próximas visitas. «0» BORRA lo guardado y no escribe más: solo si te falta espacio.",
+            Integer, "=Por defecto", "0=0 GB (borra lo guardado)", "2=2 GB", "4=4 GB", "8=8 GB", "16=16 GB").In("Disco, DirectStorage y streaming"),
         O("Rendimiento", "LARP_DSTORAGE_WORKERS", "Hilos lectores de DirectStorage",
             "Número explícito de hilos de lectura DirectStorage (1–16).",
             @"^([1-9]|1[0-6])$", "=Por defecto", "1=1", "2=2", "4=4", "6=6", "8=8").In("Disco, DirectStorage y streaming"),
@@ -3654,7 +3749,7 @@ static class PcAnalyzer
         return "CPU (" + Environment.ProcessorCount + " hilos)";
     }
 
-    static void ReadRam(out double totalGb, out double availGb)
+    public static void ReadRam(out double totalGb, out double availGb)
     {
         totalGb = 0; availGb = 0;
         try
@@ -3860,7 +3955,7 @@ static class PcAnalyzer
             r.Notes.Add("AVISO VRAM: Series X consume ~2–3 GB más que Series S (tu GPU tiene " + r.VramGb.ToString("0.0") + " GB). Se recortan texturas y reescalado para mantener estabilidad.");
         }
 
-        if (r.VramGb >= 11.5 && r.RamTotalGb >= 24.0)
+        if (r.VramGb >= 11.5 && r.RamTotalGb >= 23.0)   // 24 GB instalados
         {
             r.RecPresetId = "vram-12gb-opt";
             r.RecPresetLabel = r.VramGb >= 15.0 ? "GPU 16 GB+ VRAM (0 % pérdida)" : "GPU 12 GB+ VRAM (0 % pérdida)";
@@ -3877,7 +3972,7 @@ static class PcAnalyzer
         else if (r.VramGb >= (isPro || isX ? 9.5 : 8.5) && r.CpuThreads >= 12)
         {
             r.RecPresetId = "cpu-disk-opt";
-            r.RecPresetLabel = "Menos CPU + Disco (16T / 32 GB)";
+            r.RecPresetLabel = "Menos CPU + Disco";
             r.RecSteadierSound = "1";
             r.Notes.Add("VRAM intermedia (" + r.VramGb.ToString("0.0") + " GB) para " + ConsoleLabel(target) + ": se recomienda Menos CPU + Disco para contener CPU y memoria.");
         }
@@ -3891,7 +3986,7 @@ static class PcAnalyzer
         else
         {
             r.RecPresetId = "cpu-disk-opt";
-            r.RecPresetLabel = "Menos CPU + Disco (16T / 32 GB)";
+            r.RecPresetLabel = "Menos CPU + Disco";
             r.RecSteadierSound = "1";
             r.Notes.Add("No se pudo leer la VRAM dedicada exacta; se sugiere perfil conservador Menos CPU + Disco.");
         }
@@ -4814,13 +4909,13 @@ class PanelForm : Form
         page.List.Add(new Row
         {
             Group = "Perfiles de configuración",
-            Text = "Crear un perfil nuevo parte siempre desde valores de fábrica limpios, conservando tus rutas locales (juego, partidas y caché).",
+            Text = "Crear un perfil nuevo parte siempre desde valores de fábrica limpios, conservando tus rutas locales (juego, partidas y caché). «Predeterminado» también: lo que cambies en él se guarda aparte, como «Perfil 1», al pasar a otro.",
             Ink = Look.Faint,
         });
 
         // Fila 2: Presets de 1 clic NoHope (el seleccionado se resalta con degradado naranja-rosa)
         LeoButton p12gb = Btn("GPU 12 GB+ VRAM (0 % pérdida)", 242, delegate { ApplyNoHopePreset("vram-12gb-opt"); });
-        LeoButton pCpu = Btn("Menos CPU + Disco (16T / 32 GB)", 248, delegate { ApplyNoHopePreset("cpu-disk-opt"); });
+        LeoButton pCpu = Btn("Menos CPU + Disco", 160, delegate { ApplyNoHopePreset("cpu-disk-opt"); });
         LeoButton pFast = Btn("Conducción rápida (0.7 / 0.8)", 216, delegate { ApplyNoHopePreset("fast-drive-07"); });
         LeoButton pVram8 = Btn("Ahorro VRAM (8 GB)", 152, delegate { ApplyNoHopePreset("vram-save"); });
         LeoButton pReset = Btn("Restablecer tuning 0.9.2", 190, delegate { ApplyNoHopePreset("factory-perf"); });
@@ -4870,52 +4965,14 @@ class PanelForm : Form
         return true;
     }
 
-    string DetectNoHopePreset()
+    Dictionary<string, string> PresetTuning(string id)
     {
-        var vram12 = new Dictionary<string, string>
-        {
-            { "LARP_THIN_CAP_16T", "1" }, { "LARP_SUBRENDER_WORKERS", "6" }, { "LARP_PIPELINE_WORKERS", "medium" },
-            { "LARP_IN_WORLD_PIPELINE_WORKERS", "1" }, { "LARP_QUEUE_COALESCE", "1" }, { "LARP_DSTORAGE_TOPOLOGY_V2", "1" },
-            { "LARP_DSTORAGE_CACHE_GB", "0" }, { "LARP_INFLATE_CACHE_MB", "2048" }, { "LARP_STREAM_SPEED_RULE", "soft" },
-            { "LARP_SL_REFLEX_SLEEP", "1" }, { "LARP_SUBRENDER_WAVE_BOOST", "1" }, { "LARP_SUBRENDER_TARGETED_WAKE", "1" },
-            { "LARP_CARRIERS", "1" }, { "LARP_BUNDLE_RECORD_CACHE", "1" }, { "LARP_ASYNC_CLOSE", "1" },
-            { "LARP_TEX_BLOCK_MB", "128" }, { "LARP_KEPT_MIPS_MB", "1536" }, { "LARP_COPY_ADMIT_RESERVE_MB", "256" },
-            { "LARP_TEXTURE_ASYNC_UPLOAD", "1" }, { "LARP_UPLOAD_TAILS", "1" },
-        };
-        if (MatchesPresetMap(vram12)) return "vram-12gb-opt";
-
-        var vram16 = new Dictionary<string, string>(vram12);
-        vram16["LARP_TEX_BLOCK_MB"] = "256";
-        vram16["LARP_KEPT_MIPS_MB"] = "2048";
-        if (MatchesPresetMap(vram16)) return "vram-12gb-opt";
-
-        var cpuDisk = new Dictionary<string, string>
-        {
-            { "LARP_THIN_CAP_16T", "1" }, { "LARP_SUBRENDER_WORKERS", "6" }, { "LARP_PIPELINE_WORKERS", "medium" },
-            { "LARP_IN_WORLD_PIPELINE_WORKERS", "1" }, { "LARP_QUEUE_COALESCE", "1" }, { "LARP_DSTORAGE_TOPOLOGY_V2", "1" },
-            { "LARP_DSTORAGE_CACHE_GB", "0" }, { "LARP_INFLATE_CACHE_MB", "2048" }, { "LARP_KEPT_MIPS_MB", "1024" },
-            { "LARP_STREAM_SPEED_RULE", "soft" },
-        };
-        if (MatchesPresetMap(cpuDisk)) return "cpu-disk-opt";
-
-        var fastDrive = new Dictionary<string, string>
-        {
-            { "LARP_THIN_CAP_16T", "1" }, { "LARP_SUBRENDER_WORKERS", "6" }, { "LARP_PIPELINE_WORKERS", "medium" },
-            { "LARP_IN_WORLD_PIPELINE_WORKERS", "1" }, { "LARP_DSTORAGE_TOPOLOGY_V2", "1" }, { "LARP_DSTORAGE_CACHE_GB", "0" },
-            { "LARP_INFLATE_CACHE_MB", "2048" }, { "LARP_KEPT_MIPS_MB", "1024" }, { "LARP_STREAM_SPEED_RULE", "soft" },
-            { "LARP_DSTORAGE_BARRIER_PRIO", "0" }, { "LARP_DSTORAGE_SHIELD", "0" },
-        };
-        if (MatchesPresetMap(fastDrive)) return "fast-drive-07";
-
-        var vram8 = new Dictionary<string, string>
-        {
-            { "LARP_RESIDENCY_IDLE_LOW", "1" }, { "LARP_RR_MENU_PLAIN", "1" },
-        };
-        if (MatchesPresetMap(vram8)) return "vram-save";
-
-        if (MatchesPresetMap(new Dictionary<string, string>())) return "factory-perf";
-        return "";
+        double ram, free;
+        PcAnalyzer.ReadRam(out ram, out free);
+        return NoHopePreset.Tuning(id, Environment.ProcessorCount, ram, Best == null ? 0 : Best.VramGb);
     }
+
+    string DetectNoHopePreset() { return noHopePresetBtns.Keys.FirstOrDefault(id => MatchesPresetMap(PresetTuning(id))) ?? ""; }
 
     void RefreshNoHopePresetButtons()
     {
@@ -5002,13 +5059,19 @@ class PanelForm : Form
         busy = false;
     }
 
-    bool ConfirmDiscardOnDefaultIfDirty()
+    // «Predeterminado» es siempre el de fábrica: lo que se cambió en él se guarda como
+    // «Perfil 1», «Perfil 2»… antes de pasar a next, como en vodka-launcher.exe. "" si no hay nada.
+    string KeepEditedDefault(string next)
     {
-        if (!string.Equals(activeProfile, ProfileStore.DefaultName, StringComparison.OrdinalIgnoreCase)) return true;
-        bool dirty = fields.Any(f => !ProfileStore.LocalKeys.Contains(f.Key) && f.Store != "ruta" && f.Get() != f.Original);
-        if (!dirty) return true;
-        return MessageBox.Show("Tienes cambios sin guardar en «" + ProfileStore.DefaultName + "». ¿Continuar y reemplazarlos?", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes;
+        if (!string.Equals(activeProfile, ProfileStore.DefaultName, StringComparison.OrdinalIgnoreCase)) return "";
+        if (!fields.Any(f => f.Default != null && !ProfileStore.LocalKeys.Contains(f.Key) && f.Store != "ruta" && f.Get() != f.Default)) return "";
+        int n = 1;
+        while (ProfileStore.Exists("Perfil " + n) || next.Equals("Perfil " + n, StringComparison.OrdinalIgnoreCase)) n++;
+        ProfileStore.Save("Perfil " + n, fields);
+        return "Perfil " + n;
     }
+
+    static string KeptNote(string kept) { return kept == "" ? "" : " Lo que tenías puesto está en «" + kept + "»."; }
 
     void CreateProfile()
     {
@@ -5022,7 +5085,7 @@ class PanelForm : Form
         string err = ProfileStore.ValidateName(name);
         if (err != null) { MessageBox.Show(err, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
         if (ProfileStore.Exists(name)) { MessageBox.Show("Ya existe un perfil llamado «" + name + "».", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
-        if (!ConfirmDiscardOnDefaultIfDirty()) return;
+        string kept = KeepEditedDefault(name);
         if (!string.Equals(activeProfile, ProfileStore.DefaultName, StringComparison.OrdinalIgnoreCase))
         {
             if (!Save()) return;
@@ -5034,13 +5097,13 @@ class PanelForm : Form
         if (!Save())
         {
             activeProfile = prev;
-            ApplyProfileValues(ProfileStore.Load(prev));
+            ApplyProfileValues(ProfileStore.Load(kept != "" ? kept : prev));
             RefreshProfileUi();
             return;
         }
         PersistActiveProfileKey();
         RefreshProfileUi();
-        Touched("Nuevo perfil «" + activeProfile + "» creado con valores de fábrica.");
+        Touched("Nuevo perfil «" + activeProfile + "» creado con valores de fábrica." + KeptNote(kept));
     }
 
     void SelectProfile(string target)
@@ -5052,7 +5115,7 @@ class PanelForm : Form
             RefreshProfileUi();
             return;
         }
-        if (!ConfirmDiscardOnDefaultIfDirty()) { RefreshProfileUi(); return; }
+        string kept = KeepEditedDefault(target);
         if (!string.Equals(activeProfile, ProfileStore.DefaultName, StringComparison.OrdinalIgnoreCase))
         {
             if (!Save()) { RefreshProfileUi(); return; }
@@ -5064,13 +5127,13 @@ class PanelForm : Form
         if (!Save())
         {
             activeProfile = prev;
-            ApplyProfileValues(ProfileStore.Load(prev));
+            ApplyProfileValues(ProfileStore.Load(kept != "" ? kept : prev));
             RefreshProfileUi();
             return;
         }
         PersistActiveProfileKey();
         RefreshProfileUi();
-        Touched("Cambiado al perfil: " + activeProfile + ".");
+        Touched("Cambiado al perfil: " + activeProfile + "." + KeptNote(kept));
     }
 
     void RenameProfile()
@@ -5154,78 +5217,19 @@ class PanelForm : Form
         // Restablece primero todas las claves de tuning de NoHope para evitar fugas entre presets.
         SetConsole("series-s");
         foreach (string key in NoHopeTuningKeys) SetFieldIfExists(key, "");
-        SetFieldIfExists("audio_estable", "0");
-        SetFieldIfExists("cerrar_al_lanzar", "0");
-        SetFieldIfExists("boost_prioridad", "0");
+        foreach (KeyValuePair<string, string> kv in PresetTuning(id)) SetFieldIfExists(kv.Key, kv.Value);
+        string launch = id == "vram-12gb-opt" || id == "cpu-disk-opt" ? "1" : "0";
+        SetFieldIfExists("audio_estable", id == "vram-12gb-opt" ? "1" : "0");
+        SetFieldIfExists("cerrar_al_lanzar", launch);
+        SetFieldIfExists("boost_prioridad", launch);
 
-        string msg = "Ajustes de rendimiento restablecidos a 0.9.2.";
-        if (id == "vram-12gb-opt")
-        {
-            bool is16Plus = vramGb >= 15.0;
-            SetFieldIfExists("LARP_THIN_CAP_16T", "1");
-            SetFieldIfExists("LARP_SUBRENDER_WORKERS", "6");
-            SetFieldIfExists("LARP_PIPELINE_WORKERS", "medium");
-            SetFieldIfExists("LARP_IN_WORLD_PIPELINE_WORKERS", "1");
-            SetFieldIfExists("LARP_QUEUE_COALESCE", "1");
-            SetFieldIfExists("LARP_DSTORAGE_TOPOLOGY_V2", "1");
-            SetFieldIfExists("LARP_DSTORAGE_CACHE_GB", "0");
-            SetFieldIfExists("LARP_INFLATE_CACHE_MB", "2048");
-            SetFieldIfExists("LARP_STREAM_SPEED_RULE", "soft");
-            SetFieldIfExists("LARP_SL_REFLEX_SLEEP", "1");
-            SetFieldIfExists("LARP_SUBRENDER_WAVE_BOOST", "1");
-            SetFieldIfExists("LARP_SUBRENDER_TARGETED_WAKE", "1");
-            SetFieldIfExists("LARP_CARRIERS", "1");
-            SetFieldIfExists("LARP_BUNDLE_RECORD_CACHE", "1");
-            SetFieldIfExists("LARP_ASYNC_CLOSE", "1");
-            SetFieldIfExists("audio_estable", "1");
-            SetFieldIfExists("LARP_TEX_BLOCK_MB", is16Plus ? "256" : "128");
-            SetFieldIfExists("LARP_KEPT_MIPS_MB", is16Plus ? "2048" : "1536");
-            SetFieldIfExists("LARP_COPY_ADMIT_RESERVE_MB", "256");
-            SetFieldIfExists("LARP_TEXTURE_ASYNC_UPLOAD", "1");
-            SetFieldIfExists("LARP_UPLOAD_TAILS", "1");
-            SetFieldIfExists("cerrar_al_lanzar", "1");
-            SetFieldIfExists("boost_prioridad", "1");
-            msg = is16Plus
+        string msg = id == "vram-12gb-opt" ? (vramGb >= 15.0
                 ? "Perfil GPU 16 GB+ VRAM puesto (heaps 256 MiB, caché 2048 MiB, reserva 256 MiB, cierre D3D12 + audio estable)."
-                : "Perfil GPU 12 GB+ VRAM puesto (heaps 128 MiB, caché 1536 MiB, reserva 256 MiB, cierre D3D12 + audio estable).";
-        }
-        else if (id == "cpu-disk-opt")
-        {
-            SetFieldIfExists("LARP_THIN_CAP_16T", "1");
-            SetFieldIfExists("LARP_SUBRENDER_WORKERS", "6");
-            SetFieldIfExists("LARP_PIPELINE_WORKERS", "medium");
-            SetFieldIfExists("LARP_IN_WORLD_PIPELINE_WORKERS", "1");
-            SetFieldIfExists("LARP_QUEUE_COALESCE", "1");
-            SetFieldIfExists("LARP_DSTORAGE_TOPOLOGY_V2", "1");
-            SetFieldIfExists("LARP_DSTORAGE_CACHE_GB", "0");
-            SetFieldIfExists("LARP_INFLATE_CACHE_MB", "2048");
-            SetFieldIfExists("LARP_KEPT_MIPS_MB", "1024");
-            SetFieldIfExists("LARP_STREAM_SPEED_RULE", "soft");
-            SetFieldIfExists("cerrar_al_lanzar", "1");
-            SetFieldIfExists("boost_prioridad", "1");
-            msg = "Perfil Menos CPU + Disco optimizado (16T / 32 GB) puesto.";
-        }
-        else if (id == "fast-drive-07")
-        {
-            SetFieldIfExists("LARP_THIN_CAP_16T", "1");
-            SetFieldIfExists("LARP_SUBRENDER_WORKERS", "6");
-            SetFieldIfExists("LARP_PIPELINE_WORKERS", "medium");
-            SetFieldIfExists("LARP_IN_WORLD_PIPELINE_WORKERS", "1");
-            SetFieldIfExists("LARP_DSTORAGE_TOPOLOGY_V2", "1");
-            SetFieldIfExists("LARP_DSTORAGE_CACHE_GB", "0");
-            SetFieldIfExists("LARP_INFLATE_CACHE_MB", "2048");
-            SetFieldIfExists("LARP_KEPT_MIPS_MB", "1024");
-            SetFieldIfExists("LARP_STREAM_SPEED_RULE", "soft");
-            SetFieldIfExists("LARP_DSTORAGE_BARRIER_PRIO", "0");
-            SetFieldIfExists("LARP_DSTORAGE_SHIELD", "0");
-            msg = "Perfil Conducción rápida (orden 0.7/0.8) puesto.";
-        }
-        else if (id == "vram-save")
-        {
-            SetFieldIfExists("LARP_RESIDENCY_IDLE_LOW", "1");
-            SetFieldIfExists("LARP_RR_MENU_PLAIN", "1");
-            msg = "Perfil Ahorro VRAM (8 GB) puesto.";
-        }
+                : "Perfil GPU 12 GB+ VRAM puesto (heaps 128 MiB, caché 1536 MiB, reserva 256 MiB, cierre D3D12 + audio estable).")
+            : id == "cpu-disk-opt" ? "Perfil Menos CPU + Disco puesto según tu PC."
+            : id == "fast-drive-07" ? "Perfil Conducción rápida (orden 0.7/0.8) puesto."
+            : id == "vram-save" ? "Perfil Ahorro VRAM (8 GB) puesto."
+            : "Ajustes de rendimiento restablecidos a 0.9.2.";
         busy = false;
         Touched(msg);
     }
@@ -5855,7 +5859,7 @@ class PanelForm : Form
     void BuildLogs()
     {
         string crashes = Path.Combine(Program.DataDir(), @"7952987A\crashes.log");
-        string intro = "vodka escribe su salida en logs\\steam.log (la de la partida anterior, en steam.previous.log) y sus cierres en " + crashes + ".";
+        string intro = "La salida de vodka queda en logs\\steam.log, o en juego.log con «Cerrar cargador al lanzar» (las anteriores, en *.previous.log), y sus cierres en " + crashes + ".";
         Page page = AddPage("Registros", "\uE7C3", intro);
         var text = new TextBox
         {
