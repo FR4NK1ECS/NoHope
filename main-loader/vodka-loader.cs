@@ -331,8 +331,10 @@ static class Program
         try
         {
             gameOutput = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete | FileShare.Inheritable);
-            SetStdHandle(-11, gameOutput.SafeFileHandle);
-            SetStdHandle(-12, gameOutput.SafeFileHandle);
+            bool okOut = SetStdHandle(-11, gameOutput.SafeFileHandle);
+            bool okErr = SetStdHandle(-12, gameOutput.SafeFileHandle);
+            if (!okOut || !okErr)
+                WriteHeader("NoHope: aviso: SetStdHandle no pudo redirigir toda la salida a " + path);
             // .NET solo le pasa las dos salidas de este proceso si se redirige alguna de las tres.
             psi.RedirectStandardInput = true;
             WriteHeader("NoHope: la salida del juego va a " + path);
@@ -852,9 +854,15 @@ static class ProfileStore
             string val = line.Substring(eq + 1).Trim();
             int bar = left.IndexOf('|');
             string key = bar >= 0 ? left.Substring(bar + 1) : left;
-            if (!LocalKeys.Contains(key)) map[key] = val;
+            if (!LocalKeys.Contains(key)) map[bar >= 0 ? left : key] = val;
         }
         return map;
+    }
+
+    public static bool TryGet(Dictionary<string, string> map, Field f, out string value)
+    {
+        if (map.TryGetValue(f.Store + "|" + f.Key, out value)) return true;
+        return map.TryGetValue(f.Key, out value);
     }
 
     // Si el perfil guardado ya tiene estos valores.
@@ -862,7 +870,7 @@ static class ProfileStore
     {
         Dictionary<string, string> map = Load(name);
         string v;
-        return fields.All(f => LocalKeys.Contains(f.Key) || f.Store == "ruta" || f.Get() == (map.TryGetValue(f.Key, out v) ? v : f.Default));
+        return fields.All(f => LocalKeys.Contains(f.Key) || f.Store == "ruta" || f.Get() == (TryGet(map, f, out v) ? v : f.Default));
     }
 
     public static void Rename(string oldName, string newName)
@@ -5083,12 +5091,28 @@ class PanelForm : Form
         return true;
     }
 
-    readonly bool cacheOnHdd = PcAnalyzer.TryDetectHdd(Program.CacheDir()) == true;
+    readonly Dictionary<string, bool> hddByRoot = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+
+    bool CacheOnHdd()
+    {
+        string custom = FieldVal("LARP_CACHE_DIR").Trim();
+        string path = custom != "" ? custom : Program.CacheDir();
+        string root = "";
+        try { root = Path.GetPathRoot(path) ?? ""; } catch { }
+        if (root == "") return false;
+        bool isHdd;
+        if (!hddByRoot.TryGetValue(root, out isHdd))
+        {
+            isHdd = PcAnalyzer.TryDetectHdd(path) == true;
+            hddByRoot[root] = isHdd;
+        }
+        return isHdd;
+    }
 
     Dictionary<string, string> PresetTuning(string id)
     {
         Dictionary<string, string> values = NoHopePreset.Tuning(id, Environment.ProcessorCount, PcAnalyzer.ReadRamTotalGb(), Best == null ? 0 : Best.VramGb);
-        if (cacheOnHdd && id != "factory-perf") values["LARP_DSTORAGE_CACHE_GB"] = "0";   // como el Test de PC: en un HDD da tirones
+        if (CacheOnHdd() && id != "factory-perf") values["LARP_DSTORAGE_CACHE_GB"] = "0";   // como el Test de PC: en un HDD da tirones
         return values;
     }
 
@@ -5097,6 +5121,12 @@ class PanelForm : Form
     void RefreshNoHopePresetButtons()
     {
         if (noHopePresetBtns.Count == 0) return;
+        LeoButton p12;
+        if (noHopePresetBtns.TryGetValue("vram-12gb-opt", out p12))
+        {
+            string wantText = CacheOnHdd() ? "GPU 12 GB+ VRAM (HDD · 0 % pérdida)" : "GPU 12 GB+ VRAM (SSD · 0 % pérdida)";
+            if (p12.Text != wantText) { p12.Text = wantText; p12.Invalidate(); }
+        }
         string active = DetectNoHopePreset();
         foreach (KeyValuePair<string, LeoButton> kv in noHopePresetBtns)
         {
@@ -5166,17 +5196,23 @@ class PanelForm : Form
         beforePro.Clear();
         beforePreset = null;
         string savedConsole;
-        consoleNow = profileMap.TryGetValue("consola", out savedConsole) && !string.IsNullOrEmpty(savedConsole)
-            ? savedConsole
-            : LoaderIni.Default("consola");
+        bool hasConsole = (profileMap.TryGetValue("loader|consola", out savedConsole) || profileMap.TryGetValue("consola", out savedConsole))
+            && !string.IsNullOrEmpty(savedConsole);
+        consoleNow = hasConsole ? savedConsole : LoaderIni.Default("consola");
         foreach (Field f in fields)
         {
             if (f.Key == "consola" || ProfileStore.LocalKeys.Contains(f.Key) || f.Store == "ruta") continue;
             string val;
-            if (profileMap.TryGetValue(f.Key, out val)) f.Set(val);
+            if (ProfileStore.TryGet(profileMap, f, out val)) f.Set(val);
             else if (f.Default != null) f.Set(f.Default);
         }
         busy = false;
+    }
+
+    static Dictionary<string, string> SafeLoadProfile(string name)
+    {
+        try { return ProfileStore.Load(name); }
+        catch { return null; }
     }
 
     // «Predeterminado» es siempre el de fábrica: lo que se cambió en él se guarda como «Perfil 1»,
@@ -5189,8 +5225,11 @@ class PanelForm : Form
         int n = 1;
         try
         {
-            string same = ProfileStore.ListNames().Skip(1).FirstOrDefault(p => ProfileStore.Holds(p, fields));
-            if (same != null) return same;
+            foreach (string p in ProfileStore.ListNames().Skip(1))
+            {
+                try { if (ProfileStore.Holds(p, fields)) return p; }
+                catch { }
+            }
             while (ProfileStore.Exists("Perfil " + n) || next.Equals("Perfil " + n, StringComparison.OrdinalIgnoreCase)) n++;
             ProfileStore.Save("Perfil " + n, fields);
         }
@@ -5221,15 +5260,22 @@ class PanelForm : Form
         if (!string.Equals(activeProfile, ProfileStore.DefaultName, StringComparison.OrdinalIgnoreCase))
         {
             if (!Save()) return;
-            ProfileStore.Save(activeProfile, fields);
+            try { ProfileStore.Save(activeProfile, fields); }
+            catch (Exception e)
+            {
+                MessageBox.Show("No se pudo guardar el perfil actual «" + activeProfile + "»: " + e.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
         }
         string prev = activeProfile;
         activeProfile = name;
         ApplyProfileValues(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase));
         if (!Save())
         {
-            activeProfile = prev;
-            ApplyProfileValues(ProfileStore.Load(kept != "" ? kept : prev));
+            activeProfile = kept != "" ? kept : prev;
+            Dictionary<string, string> back = SafeLoadProfile(activeProfile);
+            if (back != null) ApplyProfileValues(back);
+            if (kept != "") PersistActiveProfileKey();
             RefreshProfileUi();
             return;
         }
@@ -5247,20 +5293,36 @@ class PanelForm : Form
             RefreshProfileUi();
             return;
         }
+        Dictionary<string, string> targetMap;
+        try { targetMap = ProfileStore.Load(target); }
+        catch (Exception e)
+        {
+            MessageBox.Show("No se pudo leer el perfil «" + target + "»: " + e.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            RefreshProfileUi();
+            return;
+        }
         string kept = KeepEditedDefault(target);
         if (kept == null) { RefreshProfileUi(); return; }
         if (!string.Equals(activeProfile, ProfileStore.DefaultName, StringComparison.OrdinalIgnoreCase))
         {
             if (!Save()) { RefreshProfileUi(); return; }
-            ProfileStore.Save(activeProfile, fields);
+            try { ProfileStore.Save(activeProfile, fields); }
+            catch (Exception e)
+            {
+                MessageBox.Show("No se pudo guardar el perfil actual «" + activeProfile + "»: " + e.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                RefreshProfileUi();
+                return;
+            }
         }
         string prev = activeProfile;
         activeProfile = target;
-        ApplyProfileValues(ProfileStore.Load(activeProfile));
+        ApplyProfileValues(targetMap);
         if (!Save())
         {
-            activeProfile = prev;
-            ApplyProfileValues(ProfileStore.Load(kept != "" ? kept : prev));
+            activeProfile = kept != "" ? kept : prev;
+            Dictionary<string, string> back = SafeLoadProfile(activeProfile);
+            if (back != null) ApplyProfileValues(back);
+            if (kept != "") PersistActiveProfileKey();
             RefreshProfileUi();
             return;
         }
@@ -5310,7 +5372,8 @@ class PanelForm : Form
             if (!Save())
             {
                 activeProfile = victim;
-                ApplyProfileValues(ProfileStore.Load(victim));
+                Dictionary<string, string> back = SafeLoadProfile(victim);
+                if (back != null) ApplyProfileValues(back);
                 RefreshProfileUi();
                 return;
             }
@@ -5356,7 +5419,8 @@ class PanelForm : Form
         SetFieldIfExists("cerrar_al_lanzar", launch);
         SetFieldIfExists("boost_prioridad", launch);
 
-        string msg = id == "vram-12gb-opt" ? "Perfil GPU 12 GB+ VRAM (SSD) puesto según tu PC, con audio estable."
+        string diskTag = CacheOnHdd() ? "HDD" : "SSD";
+        string msg = id == "vram-12gb-opt" ? "Perfil GPU 12 GB+ VRAM (" + diskTag + ") puesto según tu PC, con audio estable."
             : id == "cpu-disk-opt" ? "Perfil Menos CPU + Disco puesto según tu PC."
             : id == "fast-drive-07" ? "Perfil Conducción rápida (orden 0.7/0.8) puesto."
             : id == "vram-save" ? "Perfil Ahorro VRAM (8 GB) puesto."
@@ -5367,7 +5431,9 @@ class PanelForm : Form
 
     void RunPcTest()
     {
-        using (var dlg = new PcTestForm(gameDir, Program.CacheDir(), gpus, consoleNow))
+        string liveCache = FieldVal("LARP_CACHE_DIR").Trim();
+        if (liveCache == "") liveCache = Program.CacheDir();
+        using (var dlg = new PcTestForm(gameDir, liveCache, gpus, consoleNow))
         {
             if (dlg.ShowDialog(this) == DialogResult.OK && dlg.Applied != null)
                 ApplyPcRecommendation(dlg.Applied);
