@@ -55,7 +55,7 @@ PESTAÑAS DEL PANEL
   NVIDIA                Shader heap (0x001ABC0F): 1024 MB, 2048 MB o fábrica.
   Componentes           Verifica SHA-256 contra scripts\get-runtimes.ps1 + DLSS 5.
   Registros             Analizador de rendimiento (hitches/CPU/streaming), visor
-                        de steam.log y últimos cierres (crashes.log).
+                        del último registro y últimos cierres (crashes.log).
 
 Usa la barra superior «Buscar ajuste» para saltar rápido a cualquier opción.
 

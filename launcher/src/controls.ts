@@ -500,7 +500,7 @@ export const launchFields: LaunchFieldMeta[] = [
   {
     key: 'inflateCacheMb',
     label: 'Zlib RAM Cache',
-    description: 'Decoded zlib working set kept in RAM to avoid repeated disk reads (LARP_INFLATE_CACHE_MB, max 2048 MiB). With 32 GB RAM, 1536–2048 MiB helps significantly.',
+    description: 'Decoded zlib working set kept in RAM to avoid repeated disk reads (LARP_INFLATE_CACHE_MB, max 2048 MiB). In one test, 2048 MiB read 9% less from disk with the same FPS.',
     control: 'integer',
     min: 0,
     max: 2048,

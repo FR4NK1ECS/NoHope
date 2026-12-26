@@ -45,7 +45,7 @@ const factory = {
  *
  * The threads that compile shaders at startup stay on auto: the game fits them
  * to the memory, while "medium" is half of the processor's threads whatever
- * the memory is, which with 16 or more is not fewer.
+ * the memory is, which with 16 or more and up to 32 GB is not fewer.
  *
  * The disk cache stays on: a cap of 0 also erases what is stored.
  */

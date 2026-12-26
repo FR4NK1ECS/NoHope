@@ -807,7 +807,7 @@ class Opt
             "=Por defecto (No)", "0=No", "1=Sí (estilo 0.7/0.8)"),
         O("Rendimiento", "Disco, DirectStorage y carga de pistas", "LARP_DSTORAGE_ZLIB_ROTATE", "Rotación de caché Zlib", "Solo aplica si activas Caché Zlib en disco. «0» detiene nuevas escrituras al llegar al tope y evita congelamientos.", null,
             "=Automática", "0=Parar al llenarse (evita congelamientos)", "1=Rotar siempre"),
-        O("Rendimiento", "Disco, DirectStorage y carga de pistas", "LARP_INFLATE_CACHE_MB", "Caché Zlib en RAM (MiB, máx 2048)", "Guarda bloques descomprimidos en RAM para no releer del disco. Defecto: 192 MB (16 GB RAM), 512 MB (32 GB RAM). Con 32 GB RAM, 1536–2048 MiB ayuda mucho.", Integer,
+        O("Rendimiento", "Disco, DirectStorage y carga de pistas", "LARP_INFLATE_CACHE_MB", "Caché Zlib en RAM (MiB, máx 2048)", "Guarda bloques descomprimidos en RAM para no releer del disco. Defecto: 192 MB (16 GB RAM), 512 MB (32 GB RAM). En una prueba, con 2048 MiB se leyó un 9 % menos del disco y los FPS no cambiaron.", Integer,
             "=Por defecto", "512=512 MiB", "1024=1024 MiB (1 GB)", "1536=1536 MiB (1,5 GB)", "2048=2048 MiB (2 GB máx)"),
         O("Rendimiento", "Disco, DirectStorage y carga de pistas", "LARP_KEPT_MIPS_MB", "Mips de texturas retenidos (MiB)", "Mantiene texturas recién descargadas más tiempo para evitar releer del disco al volver por calles cercanas. Con 12 GB VRAM, 768–1024 MiB va muy bien.", Integer,
             "=Por defecto (128–512 MiB)", "256=256 MiB", "512=512 MiB", "768=768 MiB", "1024=1024 MiB"),

@@ -847,7 +847,7 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
         const notices = []
         if (res.closedCount > 0) notices.push(t('Game Mode freed CPU: closed {0} process(es) ({1}).', String(res.closedCount), res.apps.join(', ')))
         if (res.leftOpen.length > 0) notices.push(t('Game Mode left these open. Check whether they need an answer: {0}.', res.leftOpen.join(', ')))
-        setNotice(notices.join(' ') || t('Game Mode: no heavy background apps were running.'))
+        setNotice(notices.join(' ') || t('Game Mode: no heavy apps have a window open.'))
         state.cpuProcesses = await invoke<CpuProcess[]>('top_cpu_processes')
       } catch (err) {
         state.cpuScanError = String(err)
