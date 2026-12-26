@@ -215,7 +215,7 @@ export const launchFields: LaunchFieldMeta[] = [
   {
     key: 'closeOnLaunch',
     label: 'Close Launcher On Play',
-    description: 'Exits the launcher and WebView2 right after starting vodka.exe (0 MB RAM and 0% CPU in the background).',
+    description: 'Exits the launcher and WebView2 once vodka.exe has started (0 MB RAM and 0% CPU in the background). The game’s log goes to logs\\game.log. Playtime is not counted, later crashes are not explained and the power plan option has no effect.',
     control: 'toggle',
   },
   {
@@ -227,13 +227,13 @@ export const launchFields: LaunchFieldMeta[] = [
   {
     key: 'highPerfPowerPlan',
     label: 'High Performance Power Plan on Play',
-    description: 'Switches Windows to High Performance on launch and restores your previous plan on exit (if the launcher stays open). Pros: keeps CPU clocks high with no core parking (fewer micro-stutters). Cons: higher power draw and slightly more heat at idle.',
+    description: 'Switches Windows to High Performance on launch and restores your previous plan on exit. Pros: keeps CPU clocks high with no core parking (fewer micro-stutters). Cons: higher power draw and slightly more heat at idle.',
     control: 'toggle',
   },
   {
     key: 'autoGameMode',
     label: 'Auto Game Mode on Play',
-    description: 'Automatically closes heavy background apps (browsers, Discord, Spotify, etc.) when clicking Play to free CPU. System, NVIDIA and VODKA processes stay protected.',
+    description: 'Closes heavy background apps (browsers, Discord, Spotify, etc.) when clicking Play to free CPU. Browsers, OBS and editors are asked to close and stay open if they need an answer. System, NVIDIA and VODKA processes stay protected.',
     control: 'toggle',
   },
   {
@@ -384,7 +384,7 @@ export const launchFields: LaunchFieldMeta[] = [
   {
     key: 'dstorageCacheGb',
     label: 'DirectStorage Cache Cap',
-    description: 'Set to 0 to disable BCPack disk writes completely (ideal when the SSD is full or cache is on an HDD).',
+    description: 'Decoded game data kept on disk for later visits. The game already leaves free space on the drive. 0 erases what is stored and writes no more.',
     control: 'integer',
     min: 0,
     placeholder: '16',
@@ -399,7 +399,7 @@ export const launchFields: LaunchFieldMeta[] = [
   {
     key: 'pipelineWorkers',
     label: 'Startup Pipeline Threads',
-    description: 'Controls shader compilation threads at startup (LARP_PIPELINE_WORKERS). Medium or Low reduces 100% CPU spikes.',
+    description: 'Shader compilation threads at startup (LARP_PIPELINE_WORKERS). Auto fits this PC’s memory. Low, Medium and High are a quarter, half and three quarters of the processor’s threads, which can be more than Auto.',
     control: 'select',
     choices: [['auto', 'Auto'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['max', 'Max']],
   },
@@ -428,9 +428,9 @@ export const launchFields: LaunchFieldMeta[] = [
   {
     key: 'slReflexSleep',
     label: 'Force Reflex Sleep with DLSS FG 3x/4x',
-    description: 'By default Auto disables slReflexSleep when using the MFG unlocker. Force (1) enables it to cut input latency with DLSS FG 3x/4x (LARP_SL_REFLEX_SLEEP).',
+    description: 'Auto skips slReflexSleep while the MFG unlocker is running, where forcing it (1) measured 16.7 ms stalls. Force it only with native DLSS FG (LARP_SL_REFLEX_SLEEP).',
     control: 'select',
-    choices: [['auto', 'Auto'], ['1', 'Force (1 — lower MFG latency)'], ['0', 'Off (0)']],
+    choices: [['auto', 'Auto'], ['1', 'Force (1 — native FG only)'], ['0', 'Off (0)']],
   },
   {
     key: 'subrenderWaveBoost',
@@ -459,7 +459,7 @@ export const launchFields: LaunchFieldMeta[] = [
   {
     key: 'asyncClose',
     label: 'Async D3D12 List Close',
-    description: 'Opt-in (0% visual loss): moves native D3D12 command list Close() calls off translation threads onto a dedicated worker (LARP_ASYNC_CLOSE=1).',
+    description: 'Compare it on your PC: in VODKA’s own test of version 0.7.7 on an RTX 3070 (driving, 6C/12T) it gave 3.7% less FPS and 27.9% longer slow frames (p99). Moves D3D12 list Close() calls to a dedicated worker (LARP_ASYNC_CLOSE=1).',
     control: 'toggle',
   },
   {
@@ -471,16 +471,16 @@ export const launchFields: LaunchFieldMeta[] = [
   {
     key: 'texBlockMb',
     label: 'Texture Heap Block Size (D3D12MA)',
-    description: 'Size of VRAM heaps created for streamed textures (LARP_TEX_BLOCK_MB). On 12 GB GPUs Auto falls back to 64 MiB because Windows budget is ~11 GB; 128 MiB cuts D3D12 heap creations in half while driving (use 256 MiB only on 16 GB+ GPUs).',
+    description: 'Size of VRAM heaps created for streamed textures (LARP_TEX_BLOCK_MB). Auto fits it to the free VRAM (64 MiB on 12 GB GPUs). Larger heaps are created less often but leave more VRAM unused.',
     control: 'select',
-    choices: [['auto', 'Auto'], ['64', '64 MiB'], ['128', '128 MiB (12 GB+ VRAM)'], ['256', '256 MiB (16 GB+ VRAM)']],
+    choices: [['auto', 'Auto'], ['64', '64 MiB'], ['128', '128 MiB (16 GB+ VRAM)'], ['256', '256 MiB (24 GB+ VRAM)']],
   },
   {
     key: 'copyAdmitReserveMb',
     label: 'VRAM Copy Admission Reserve',
-    description: 'Replaces the dynamic feature reserve subtracted before spilling buffer copies to system RAM / PCIe (LARP_COPY_ADMIT_RESERVE_MB). Only raises the VRAM copy limit over Auto when DLSS FG, RR, NR or Frame Warp are active (without them Auto already reserves 0 MiB); avoid 0 MiB on 12 GB cards if stacking RR + NR + 4x FG.',
+    description: 'Replaces the dynamic feature reserve subtracted before spilling buffer copies to system RAM / PCIe (LARP_COPY_ADMIT_RESERVE_MB). Auto follows DLSS FG, RR, NR and Frame Warp (0 MiB without them). A fixed value does not, and can overfill the VRAM of a 12 GB card when they are on.',
     control: 'select',
-    choices: [['auto', 'Auto'], ['256', '256 MiB (12 GB+ VRAM)'], ['0', '0 MiB (Max VRAM copies — 12–16 GB+)']],
+    choices: [['auto', 'Auto'], ['256', '256 MiB'], ['0', '0 MiB (Max VRAM copies — 16 GB+)']],
   },
   {
     key: 'textureAsyncUpload',
@@ -526,7 +526,7 @@ export const launchFields: LaunchFieldMeta[] = [
   {
     key: 'inflateCacheMb',
     label: 'Zlib RAM Cache',
-    description: 'Decoded zlib working set kept in RAM to avoid repeated disk reads (LARP_INFLATE_CACHE_MB, max 2048 MiB). With 32 GB RAM, 1536–2048 MiB helps significantly.',
+    description: 'Decoded zlib working set kept in RAM to avoid repeated disk reads (LARP_INFLATE_CACHE_MB, max 2048 MiB). In one test, 2048 MiB read 9% less from disk with the same FPS.',
     control: 'integer',
     min: 0,
     max: 2048,

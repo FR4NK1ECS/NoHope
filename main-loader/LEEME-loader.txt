@@ -57,6 +57,12 @@ PÁGINAS DEL PANEL
                     / Eliminar), presets de 1 clic NoHope (incluido GPU 12 GB+
                     VRAM con guardia de seguridad >= 11.5 GiB), Test de PC (BETA),
                     precompilar shaders y secciones plegables de controles internos.
+                    Los presets se ajustan a los hilos, la RAM y la VRAM del PC.
+                    Si pulsaste uno en NoHope v0.1.1 o antes, vuelve a pulsarlo:
+                    dejaba la caché de disco a 0, que borra lo guardado. Ahora
+                    solo la apagan si está en un disco mecánico (HDD).
+                    «Predeterminado» es siempre el de fábrica: lo que cambies en él
+                    se guarda como «Perfil 1» al pasar a otro.
   General           Resolución, idioma, DLSS, Correcciones (Sonido más estable,
                     Corrección del clima dinámico [Beta], Corrección de lluvia
                     [Beta]), Contenido adquirido (Ultimate Edition, Vice City Pack),
@@ -74,8 +80,10 @@ PÁGINAS DEL PANEL
   Sin probar        Sección [untested] de settings.ini.
   NVIDIA            Tamaño de caché de shaders del driver (con UAC solo al escribir).
   Componentes       Verifica hashes SHA-256 de DLLs locales.
-  Registros         Abre logs\ y muestra últimos cierres de crashes.log.
+  Registros         Abre logs\ y muestra últimos cierres de crashes.log. La salida
+                    del juego queda en steam.log, o en juego.log si el cargador se
+                    cerró al lanzar (con el plan de energía activo no se cierra).
 
 
 SHA-256 del código:
-26B087691C312609E67739ECE623630F99216DEA2FA914BDA0388CC820E5413E  vodka-loader.cs
+6588F1EFF4D1152AF3C31CE2D35DE65A99E9F8787032BE68B16FE0DB39A04BE6  vodka-loader.cs

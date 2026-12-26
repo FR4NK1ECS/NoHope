@@ -212,6 +212,14 @@ static class Program
 
         if (detached)
         {
+            // Sin loader que lea su salida, el juego escribe su propio registro.
+            if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("LARP_LOG_FILE")))
+            {
+                string juego = Path.Combine(logs, "juego.log");
+                try { if (File.Exists(juego)) File.Copy(juego, Path.Combine(logs, "juego.previous.log"), true); }
+                catch (IOException) { }
+                Set("LARP_LOG_FILE", juego);
+            }
             WriteHeader("vodka-loader: lanzado en modo independiente (sin esperar; consumo 0 en segundo plano).");
             CloseLog();
             Process pDetached = Process.Start(psi);
@@ -779,7 +787,7 @@ class Opt
 
         // ---- RENDIMIENTO Y DISCO (NUEVA PESTAÑA 0.9.2) ----
         O("Rendimiento", "CPU y micro-tirones", "LARP_THIN_CAP_16T", "Limitar traductores en 14–16 hilos", "Reduce traductores de listas GPU de 8 a 6 en CPUs de 14–16 hilos (ej. Ryzen 8C/16T) para dejar margen a subrender y streaming. Muy recomendado.", null, No, Yes),
-        O("Rendimiento", "CPU y micro-tirones", "LARP_PIPELINE_WORKERS", "Hilos de pipelines (arranque)", "Controla cuántos hilos compilan shaders al iniciar. «medium» o «low» evita picos al 100 % de CPU.", @"^(low|medium|high|max|[1-9]\d*)$",
+        O("Rendimiento", "CPU y micro-tirones", "LARP_PIPELINE_WORKERS", "Hilos de pipelines (arranque)", "Hilos que compilan shaders al iniciar. Por defecto se ajustan a la memoria del PC; low, medium y high son un cuarto, la mitad y tres cuartos de los hilos, que pueden ser más.", @"^(low|medium|high|max|[1-9]\d*)$",
             "=Por defecto", "low=Bajo (low)", "medium=Medio (medium)", "high=Alto (high)", "max=Máximo (max)"),
         O("Rendimiento", "CPU y micro-tirones", "LARP_IN_WORLD_PIPELINE_WORKERS", "Hilos de pipelines en partida", "Máximo de hilos compilando shaders mientras juegas (defecto 2 en 16T). Bajarlo a 1 o 2 evita picos de CPU al conducir.", PositiveInt,
             "=Por defecto", "1=1 (mínimo consumo CPU)", "2=2 (equilibrado)", "3=3"),
@@ -793,13 +801,13 @@ class Opt
             "=Por defecto (auto)", "auto=Automático", "never=Nunca (never)", "always=Siempre (always)"),
         O("Rendimiento", "CPU y micro-tirones", "LARP_QUEUE_COALESCE", "Agrupar envíos de cola GPU", "Experimental (0.9.0): agrupa envíos en la cola GPU para reducir trabajo de CPU en el hilo de envío.", null, No, Yes),
 
-        O("Rendimiento", "Disco, DirectStorage y carga de pistas", "LARP_DSTORAGE_CACHE_GB", "Caché BCPack en disco (GB)", "Por defecto escribe hasta 16 GB en cache\\dstorage. Pon «0» para CERO escrituras en disco (ideal si C: está casi lleno o la caché está en HDD).", Integer,
-            "=Por defecto (16 GB)", "0=0 GB (sin escrituras en disco)", "4=4 GB", "8=8 GB", "16=16 GB"),
+        O("Rendimiento", "Disco, DirectStorage y carga de pistas", "LARP_DSTORAGE_CACHE_GB", "Caché BCPack en disco (GB)", "Datos ya descomprimidos en cache\\dstorage (hasta 16 GB, dejando siempre espacio libre) para las próximas visitas. «0» BORRA lo guardado y no escribe más: solo si te falta espacio.", Integer,
+            "=Por defecto (16 GB)", "0=0 GB (borra lo guardado)", "4=4 GB", "8=8 GB", "16=16 GB"),
         O("Rendimiento", "Disco, DirectStorage y carga de pistas", "LARP_DSTORAGE_STORE_ZLIB", "Caché Zlib en disco", "En 0.9.0+ viene desactivada porque causaba congelamientos al llenarse. En 0.7/0.8 venía activa. Déjala apagada si el disco tiene poco espacio o es lento.", null,
             "=Por defecto (No)", "0=No", "1=Sí (estilo 0.7/0.8)"),
         O("Rendimiento", "Disco, DirectStorage y carga de pistas", "LARP_DSTORAGE_ZLIB_ROTATE", "Rotación de caché Zlib", "Solo aplica si activas Caché Zlib en disco. «0» detiene nuevas escrituras al llegar al tope y evita congelamientos.", null,
             "=Automática", "0=Parar al llenarse (evita congelamientos)", "1=Rotar siempre"),
-        O("Rendimiento", "Disco, DirectStorage y carga de pistas", "LARP_INFLATE_CACHE_MB", "Caché Zlib en RAM (MiB, máx 2048)", "Guarda bloques descomprimidos en RAM para no releer del disco. Defecto: 192 MB (16 GB RAM), 512 MB (32 GB RAM). Con 32 GB RAM, 1536–2048 MiB ayuda mucho.", Integer,
+        O("Rendimiento", "Disco, DirectStorage y carga de pistas", "LARP_INFLATE_CACHE_MB", "Caché Zlib en RAM (MiB, máx 2048)", "Guarda bloques descomprimidos en RAM para no releer del disco. Defecto: 192 MB (16 GB RAM), 512 MB (32 GB RAM). En una prueba, con 2048 MiB se leyó un 9 % menos del disco y los FPS no cambiaron.", Integer,
             "=Por defecto", "512=512 MiB", "1024=1024 MiB (1 GB)", "1536=1536 MiB (1,5 GB)", "2048=2048 MiB (2 GB máx)"),
         O("Rendimiento", "Disco, DirectStorage y carga de pistas", "LARP_KEPT_MIPS_MB", "Mips de texturas retenidos (MiB)", "Mantiene texturas recién descargadas más tiempo para evitar releer del disco al volver por calles cercanas. Con 12 GB VRAM, 768–1024 MiB va muy bien.", Integer,
             "=Por defecto (128–512 MiB)", "256=256 MiB", "512=512 MiB", "768=768 MiB", "1024=1024 MiB"),
@@ -1237,6 +1245,19 @@ static class Runtimes
 // Analizador de logs\steam.log para diagnosticar tirones, CPU, disco/streaming y crashes.
 static class LogAnalyzer
 {
+    // Con el loader cerrado al lanzar, el juego puede estar escribiendo el registro.
+    public static List<string> ReadLines(string path)
+    {
+        var lines = new List<string>();
+        using (var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+        using (var reader = new StreamReader(file, Encoding.UTF8))
+        {
+            string line;
+            while ((line = reader.ReadLine()) != null) lines.Add(line);
+        }
+        return lines;
+    }
+
     public static string Analyze(string logPath)
     {
         if (!File.Exists(logPath)) return "No existe " + logPath + ".\r\nEjecuta el juego al menos una vez para generar el registro.";
@@ -1246,7 +1267,7 @@ static class LogAnalyzer
         string buildLine = null;
         var highlights = new List<string>();
 
-        foreach (string line in File.ReadAllLines(logPath, Encoding.UTF8))
+        foreach (string line in ReadLines(logPath))
         {
             if (buildLine == null && line.IndexOf("vodka build", StringComparison.OrdinalIgnoreCase) >= 0) buildLine = line.Trim();
             if (line.IndexOf("hitch: frame interval", StringComparison.OrdinalIgnoreCase) >= 0)
@@ -1291,7 +1312,7 @@ static class LogAnalyzer
             if (prepCount > 0 && (sumPrep / prepCount) > 25.0)
                 sb.AppendLine("- Cuello en CPU (prep_ms alto): prueba LARP_THIN_CAP_16T=1, LARP_IN_WORLD_PIPELINE_WORKERS=1 o 2, y precompila shaders antes de jugar.");
             if (copiesCount > 0 && (sumCopies / copiesCount) > 20.0)
-                sb.AppendLine("- Cuello en streaming/copias: prueba LARP_DSTORAGE_CACHE_GB=0, LARP_INFLATE_CACHE_MB=1536, LARP_DSTORAGE_TOPOLOGY_V2=1 y revisa LARP_DSTORAGE_BARRIER_PRIO=0.");
+                sb.AppendLine("- Cuello en streaming/copias: deja LARP_DSTORAGE_CACHE_GB por defecto y prueba LARP_INFLATE_CACHE_MB=1536, LARP_DSTORAGE_TOPOLOGY_V2=1 y revisa LARP_DSTORAGE_BARRIER_PRIO=0.");
             if (dxgiRemoved > 0)
                 sb.AppendLine("- Caída de GPU (0x887A0005): revisa pestaña NVIDIA (shader heap 1024/2048 MB) y activa LARP_RESIDENCY_IDLE_LOW=1 + LARP_RR_MENU_PLAIN=1.");
             if (nv621 > 0)
@@ -2040,8 +2061,16 @@ class PanelForm : Form
             "LARP_INFLATE_CACHE_MB", "LARP_KEPT_MIPS_MB", "LARP_DSTORAGE_TOPOLOGY_V2", "LARP_DSTORAGE_WORKERS",
             "LARP_STREAM_SPEED_RULE", "LARP_ADAPTIVE_MIP_LIMITS", "LARP_DSTORAGE_BARRIER_PRIO", "LARP_DSTORAGE_SHIELD",
             "LARP_RESIDENCY_IDLE_LOW", "LARP_RR_MENU_PLAIN", "LARP_DLSS_KEEP_SR", "LARP_HOST_RAM_FLOOR_MB",
+            "LARP_RR_PREWARM_SR",
         };
         foreach (string k in perfKeys) SetField(k, "");
+
+        // La caché de disco solo se apaga en el preset del SSD casi lleno: ponerla
+        // a 0 borra lo guardado.
+        // Los límites de hilos son para 14-16 hilos: con más, los quitarían.
+        int hilos = Environment.ProcessorCount;
+        bool hilos16 = hilos >= 14 && hilos <= 16;
+        string cacheRam = SystemHardware.TotalRamGb() >= 23 ? "1536" : "";
 
         if (id == "ssd_lleno_32gb")
         {
@@ -2058,31 +2087,31 @@ class PanelForm : Form
         }
         else if (id == "conduccion_07")
         {
-            SetField("LARP_DSTORAGE_CACHE_GB", "0");
             SetField("LARP_DSTORAGE_STORE_ZLIB", "0");
-            SetField("LARP_INFLATE_CACHE_MB", "1536");
-            SetField("LARP_KEPT_MIPS_MB", "768");
-            SetField("LARP_DSTORAGE_TOPOLOGY_V2", "1");
+            SetField("LARP_INFLATE_CACHE_MB", cacheRam);
+            if (gpus.Any(g => g.VramGb >= 11)) SetField("LARP_KEPT_MIPS_MB", "768");
+            if (hilos16) SetField("LARP_DSTORAGE_TOPOLOGY_V2", "1");
             SetField("LARP_DSTORAGE_BARRIER_PRIO", "0");
             SetField("LARP_DSTORAGE_SHIELD", "0");
             SetField("LARP_STREAM_SPEED_RULE", "soft");
-            SetField("LARP_THIN_CAP_16T", "1");
+            if (hilos16) SetField("LARP_THIN_CAP_16T", "1");
             status.Text = "Preset «Conducción rápida (pistas 0.7/0.8)» cargado: revisa y pulsa Guardar.";
         }
         else if (id == "menos_cpu")
         {
             SetField("consola", "series-s");
-            SetField("LARP_THIN_CAP_16T", "1");
-            SetField("LARP_SUBRENDER_WORKERS", "6");
-            SetField("LARP_PIPELINE_WORKERS", "medium");
-            SetField("LARP_IN_WORLD_PIPELINE_WORKERS", "1");
+            if (hilos16)
+            {
+                SetField("LARP_THIN_CAP_16T", "1");
+                SetField("LARP_SUBRENDER_WORKERS", "6");
+                SetField("LARP_DSTORAGE_TOPOLOGY_V2", "1");
+                SetField("LARP_IN_WORLD_PIPELINE_WORKERS", "1");
+            }
             SetField("LARP_FRAME_PACING", "1");
             SetField("LARP_PRESENT_GATE", "1");
             SetField("LARP_REFLEX_CPU_SLEEP", "auto");
             SetField("LARP_QUEUE_COALESCE", "1");
-            SetField("LARP_DSTORAGE_TOPOLOGY_V2", "1");
-            SetField("LARP_DSTORAGE_CACHE_GB", "0");
-            SetField("LARP_INFLATE_CACHE_MB", "1536");
+            SetField("LARP_INFLATE_CACHE_MB", cacheRam);
             status.Text = "Preset «Menos CPU / Sin tirones» cargado (incluye Series S): revisa y pulsa Guardar.";
         }
         else if (id == "ahorro_vram")
@@ -2446,9 +2475,14 @@ class PanelForm : Form
     void BuildLogs()
     {
         var page = Page("Registros");
-        string steamLog = Path.Combine(Program.Here, @"logs\steam.log");
+        // El de la última partida: con «Cerrar loader al lanzar» es juego.log.
+        Func<string> ultimo = delegate
+        {
+            string steam = Path.Combine(Program.Here, @"logs\steam.log"), juego = Path.Combine(Program.Here, @"logs\juego.log");
+            return File.Exists(juego) && File.GetLastWriteTimeUtc(juego) > File.GetLastWriteTimeUtc(steam) ? juego : steam;
+        };
         string crashes = Path.Combine(Program.DataDir(), @"7952987A\crashes.log");
-        Paragraph(page, "Salida del juego: logs\\steam.log (anterior: steam.previous.log). Cierres: " + crashes + ".", pal.Muted);
+        Paragraph(page, "Salida del juego: logs\\steam.log, o juego.log con «Cerrar loader al lanzar» (anteriores: *.previous.log). Cierres: " + crashes + ".", pal.Muted);
         int y = Y(page);
         var text = new TextBox
         {
@@ -2458,12 +2492,12 @@ class PanelForm : Form
             BackColor = pal.Surface, ForeColor = pal.Text, BorderStyle = BorderStyle.FixedSingle,
         };
         EventHandler showCrashes = delegate { text.Text = LastCrashes(Path.Combine(Program.DataDir(), @"7952987A\crashes.log"), 10); };
-        EventHandler showSteam = delegate { text.Text = TailFile(steamLog, 180); };
-        EventHandler analyze = delegate { text.Text = LogAnalyzer.Analyze(steamLog); };
+        EventHandler showSteam = delegate { text.Text = TailFile(ultimo(), 180); };
+        EventHandler analyze = delegate { text.Text = LogAnalyzer.Analyze(ultimo()); };
 
         page.Controls.Add(Btn("Abrir carpeta logs", 10, y, 145, delegate { Program.OpenFolder(Path.Combine(Program.Here, "logs")); }));
         page.Controls.Add(Btn("Analizar rendimiento", 163, y, 165, analyze));
-        page.Controls.Add(Btn("Ver último steam.log", 336, y, 160, showSteam));
+        page.Controls.Add(Btn("Ver último registro", 336, y, 160, showSteam));
         page.Controls.Add(Btn("Ver últimos cierres", 504, y, 150, showCrashes));
         page.Controls.Add(text);
         tabs.SelectedIndexChanged += (s, e) => { if (tabs.SelectedTab == page && text.Text == "") analyze(s, e); };
@@ -2472,9 +2506,9 @@ class PanelForm : Form
     static string TailFile(string path, int maxLines)
     {
         if (!File.Exists(path)) return "No existe " + path + ".";
-        string[] lines = File.ReadAllLines(path, Encoding.UTF8);
-        int skip = Math.Max(0, lines.Length - maxLines);
-        return (skip > 0 ? "[Mostrando las últimas " + maxLines + " de " + lines.Length + " líneas]\r\n\r\n" : "")
+        List<string> lines = LogAnalyzer.ReadLines(path);
+        int skip = Math.Max(0, lines.Count - maxLines);
+        return (skip > 0 ? "[Mostrando las últimas " + maxLines + " de " + lines.Count + " líneas]\r\n\r\n" : "")
             + string.Join("\r\n", lines.Skip(skip).ToArray());
     }
 

@@ -864,6 +864,15 @@ fn _disabled_install_and_restart(app: &AppHandle, base: &Path, core_exe: &Path, 
 #[cfg(test)]
 mod tests {
     #[test]
+    fn no_site_can_supply_an_update() {
+        for url in ["https://git.gtahub.st/api/v1/repos/skuza/vodka/releases", "https://github.com/FR4NK1ECS/NoHope/releases", RELEASE_API, RELEASE_PAGE] {
+            assert!(!allowed_update_url(url), "{url}");
+        }
+        assert!(!check().unwrap().update_available);
+    }
+
+    #[test]
+    #[ignore = "NoHope has no release server"]
     fn only_gtahub_can_supply_release_metadata_and_assets() {
         assert!(allowed_update_url(RELEASE_API));
         for origin in [
@@ -1595,6 +1604,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "NoHope has no release server"]
     fn forgejo_redirects_only_to_the_requested_release_attachment() {
         for (tag, id, name) in [
             ("v0.7.7", "16108", CHECKSUMS_NAME),
@@ -1615,6 +1625,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "NoHope has no release server"]
     fn mirror_prerelease_redirects_require_exact_packager_tags() {
         for tag in ["v1.2.3-beta.2", "v1.2.3-rc.10"] {
             let original = url(&format!("{}/download/{tag}/{ASSET_NAME}", RELEASE_PAGE));

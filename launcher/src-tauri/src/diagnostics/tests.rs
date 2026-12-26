@@ -15,6 +15,7 @@ pub(super) fn hardware_fixture() -> hardware::Hardware {
         display_width: None,
         display_height: None,
         logical_cores: 8,
+        ram_bytes: None,
     }
 }
 
@@ -242,7 +243,8 @@ fn log_payload_preserves_stream_and_adds_filter_fields() {
 
 #[test]
 fn safe_issue_form_is_allowlisted_and_contains_no_report_data() {
-    assert!(crate::COMMUNITY_LINKS.contains(&("report-issue", ISSUE_URL)));
+    // NoHope opens no web pages.
+    assert!(crate::COMMUNITY_LINKS.is_empty());
     let url = reqwest::Url::parse(ISSUE_URL).unwrap();
     assert_eq!(url.scheme(), "https");
     assert_eq!(url.host_str(), Some("github.com"));

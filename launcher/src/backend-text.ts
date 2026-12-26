@@ -21,6 +21,7 @@ const formattedMessages: readonly [RegExp, string][] = [
   [/\b(\d+) GB free on the shader cache drive\.$/, '{0} GB free on the shader cache drive.'],
   [/^Memory channels: (\d+) modules in (\d+) channels\.$/, 'Memory channels: {0} modules in {1} channels.'],
   [/^Firmware reports (\d+) modules on channel ([A-D0-9])\. Check the motherboard manual for dual-channel slot placement\.$/, 'Firmware reports {0} modules on channel {1}. Check the motherboard manual for dual-channel slot placement.'],
+  [/^The game closed while starting \((.+)\)\. Its log is in (.+)$/, 'The game closed while starting ({0}). Its log is in {1}'],
   [/^Fetching checksums for v([^\s]+)…$/, 'Fetching checksums for v{0}…'],
   [/^Downloading VODKA v([^\s]+)…$/, 'Downloading VODKA v{0}…'],
   [/^Installing VODKA v([^\s]+)…$/, 'Installing VODKA v{0}…'],

@@ -1026,6 +1026,9 @@ mod tests {
         assert_eq!(shared["launch"].get("steadierSound"), None);
         shared["launch"]["steadierSound"] = "ignored local value".into();
         assert_eq!(shared["launch"]["autoRuntimes"], false);
+        for local in ["closeOnLaunch", "boostGamePriority", "highPerfPowerPlan", "autoGameMode"] {
+            assert_eq!(shared["launch"].get(local), None, "{local}");
+        }
         assert_eq!(shared["launch"]["gpuCrashDiagnostics"], false);
         assert_eq!(shared["launch"].get("gpuCrashAuto"), None);
         assert_eq!(shared["launch"].get("gameDisplay"), None);

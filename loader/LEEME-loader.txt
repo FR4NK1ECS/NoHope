@@ -18,8 +18,10 @@ PRIMER USO EN vodka-project
    - Caché/shaders (LARP_CACHE_DIR): déjalo en «Portable» (cache\ en D:\) para
      no ocupar espacio en C:\.
 3. En «Rendimiento y Disco»:
-   - Pulsa el preset «SSD casi lleno + 32 GB RAM + 16T» (o «Conducción rápida
-     (pistas 0.7/0.8)» si quieres comparar el comportamiento previo de pistas).
+   - Pulsa el preset «Menos CPU / Sin tirones». El de «SSD casi lleno» es solo
+     para cuando falta espacio: borra la caché de disco y no la vuelve a llenar.
+     «Conducción rápida (pistas 0.7/0.8)» sirve para comparar con el orden de
+     carga de esas versiones.
    - Pulsa «Guardar».
    - (Recomendado) Pulsa «Precompilar shaders ahora» (modo Equilibrado) para
      compilar los shaders antes de jugar y evitar picos de CPU en partida.
@@ -53,7 +55,7 @@ PESTAÑAS DEL PANEL
   NVIDIA                Shader heap (0x001ABC0F): 1024 MB, 2048 MB o fábrica.
   Componentes           Verifica SHA-256 contra scripts\get-runtimes.ps1 + DLSS 5.
   Registros             Analizador de rendimiento (hitches/CPU/streaming), visor
-                        de steam.log y últimos cierres (crashes.log).
+                        del último registro y últimos cierres (crashes.log).
 
 Usa la barra superior «Buscar ajuste» para saltar rápido a cualquier opción.
 
@@ -66,10 +68,13 @@ ARCHIVOS QUE TOCA (todos en D:\pisco-proyect\vodka-project\)
   <LARP_DATA_DIR>\7952987A\settings.ini (+ .bak)
   RTX40MFG-UI.ini           Solo FirstLaunchMenuShown=1 si usas MFG-Unlocker.
   logs\steam.log            Salida de vodka.exe (anterior: steam.previous.log).
+  logs\juego.log            Lo mismo con «Cerrar loader al lanzar» (anterior:
+                            juego.previous.log). No se crea si la carpeta está
+                            dentro de una copia del código fuente.
 
 
-SHA-256 (compilado en vodka-project)
-------------------------------------
+SHA-256 del paquete v0.1.0 (el código de la repo es más nuevo)
+--------------------------------------------------------------
 BA7AD606C4F582A74529224DD3C89EABF4CE0701D13D2537694193A2F4D69269  vodka-loader.exe
 F5814541842FA87CA5DC0FF33186C37F559B41A6CB6E5147FCD519E36D70A4DB  vodka-loader.cs
 

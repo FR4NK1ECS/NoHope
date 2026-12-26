@@ -707,20 +707,57 @@ impl Config {
             launch.kept_mips_mb = None;
             dirty = true;
         }
-        if !matches!(launch.tex_block_mb.as_str(), "" | "auto" | "64" | "128" | "256") {
-            eprintln!(
-                "Repaired invalid launcher config ({scope}): tex_block_mb {:?} -> {:?}",
-                launch.tex_block_mb, defaults.tex_block_mb
-            );
-            launch.tex_block_mb = defaults.tex_block_mb;
+        // The CPU, disk and streaming tuning has the same rules as `validate`:
+        // an unknown value goes back to its default instead of blocking Play.
+        let LaunchOptions {
+            pipeline_workers,
+            reflex_cpu_sleep,
+            present_gate,
+            dstorage_store_zlib,
+            dstorage_barrier_prio,
+            dstorage_shield,
+            stream_speed_rule,
+            d3d12_bg_mode,
+            sl_reflex_sleep,
+            tex_block_mb,
+            copy_admit_reserve_mb,
+            ..
+        } = LaunchOptions::default();
+        for (name, value, allowed, default) in [
+            ("pipeline_workers", &mut launch.pipeline_workers, PIPELINE_WORKERS, pipeline_workers),
+            ("reflex_cpu_sleep", &mut launch.reflex_cpu_sleep, REFLEX_CPU_SLEEP, reflex_cpu_sleep),
+            ("present_gate", &mut launch.present_gate, DEFAULT_ON_OFF, present_gate),
+            ("dstorage_store_zlib", &mut launch.dstorage_store_zlib, DEFAULT_ON_OFF, dstorage_store_zlib),
+            ("dstorage_barrier_prio", &mut launch.dstorage_barrier_prio, DEFAULT_ON_OFF, dstorage_barrier_prio),
+            ("dstorage_shield", &mut launch.dstorage_shield, DEFAULT_ON_OFF, dstorage_shield),
+            ("stream_speed_rule", &mut launch.stream_speed_rule, STREAM_SPEED_RULES, stream_speed_rule),
+            ("d3d12_bg_mode", &mut launch.d3d12_bg_mode, D3D12_BG_MODES, d3d12_bg_mode),
+            ("sl_reflex_sleep", &mut launch.sl_reflex_sleep, SL_REFLEX_SLEEP, sl_reflex_sleep),
+            ("tex_block_mb", &mut launch.tex_block_mb, TEX_BLOCKS_MB, tex_block_mb),
+            ("copy_admit_reserve_mb", &mut launch.copy_admit_reserve_mb, COPY_RESERVES_MB, copy_admit_reserve_mb),
+        ] {
+            if !allowed.contains(&value.as_str()) {
+                eprintln!("Repaired invalid launcher config ({scope}): {name} {value:?} -> {default:?}");
+                *value = default;
+                dirty = true;
+            }
+        }
+        if !inflate_cache_supported(launch.inflate_cache_mb) {
+            eprintln!("Repaired invalid launcher config ({scope}): inflate_cache_mb {:?} -> None", launch.inflate_cache_mb);
+            launch.inflate_cache_mb = None;
             dirty = true;
         }
-        if !matches!(launch.copy_admit_reserve_mb.as_str(), "" | "auto" | "256" | "0") {
+        if !in_world_workers_supported(launch.in_world_pipeline_workers) {
             eprintln!(
-                "Repaired invalid launcher config ({scope}): copy_admit_reserve_mb {:?} -> {:?}",
-                launch.copy_admit_reserve_mb, defaults.copy_admit_reserve_mb
+                "Repaired invalid launcher config ({scope}): in_world_pipeline_workers {:?} -> None",
+                launch.in_world_pipeline_workers
             );
-            launch.copy_admit_reserve_mb = defaults.copy_admit_reserve_mb;
+            launch.in_world_pipeline_workers = None;
+            dirty = true;
+        }
+        if !dstorage_workers_supported(launch.dstorage_workers) {
+            eprintln!("Repaired invalid launcher config ({scope}): dstorage_workers {:?} -> None", launch.dstorage_workers);
+            launch.dstorage_workers = None;
             dirty = true;
         }
         dirty
@@ -859,59 +896,59 @@ impl Config {
             "DirectStorage cache cap is too large"
         );
         ensure!(
-            options.inflate_cache_mb.is_none_or(|mb| mb <= 2048),
+            inflate_cache_supported(options.inflate_cache_mb),
             "Zlib RAM cache must be between 0 and 2048 MiB"
         );
         ensure!(
-            options.in_world_pipeline_workers.is_none_or(|n| (1..=8).contains(&n)),
+            in_world_workers_supported(options.in_world_pipeline_workers),
             "In-world pipeline workers must be between 1 and 8"
         );
         ensure!(
-            options.dstorage_workers.is_none_or(|n| (1..=16).contains(&n)),
+            dstorage_workers_supported(options.dstorage_workers),
             "DirectStorage workers must be between 1 and 16"
         );
         ensure!(
-            matches!(options.pipeline_workers.as_str(), "" | "auto" | "low" | "medium" | "high" | "max"),
+            PIPELINE_WORKERS.contains(&options.pipeline_workers.as_str()),
             "Choose a supported startup pipeline worker mode"
         );
         ensure!(
-            matches!(options.reflex_cpu_sleep.as_str(), "" | "auto" | "never" | "always"),
+            REFLEX_CPU_SLEEP.contains(&options.reflex_cpu_sleep.as_str()),
             "Choose a supported Reflex CPU sleep mode"
         );
         ensure!(
-            matches!(options.present_gate.as_str(), "" | "default" | "1" | "0"),
+            DEFAULT_ON_OFF.contains(&options.present_gate.as_str()),
             "Choose a supported Present Gate mode"
         );
         ensure!(
-            matches!(options.dstorage_store_zlib.as_str(), "" | "default" | "0" | "1"),
+            DEFAULT_ON_OFF.contains(&options.dstorage_store_zlib.as_str()),
             "Choose a supported DirectStorage zlib store mode"
         );
         ensure!(
-            matches!(options.dstorage_barrier_prio.as_str(), "" | "default" | "1" | "0"),
+            DEFAULT_ON_OFF.contains(&options.dstorage_barrier_prio.as_str()),
             "Choose a supported DirectStorage FIFO priority mode"
         );
         ensure!(
-            matches!(options.dstorage_shield.as_str(), "" | "default" | "1" | "0"),
+            DEFAULT_ON_OFF.contains(&options.dstorage_shield.as_str()),
             "Choose a supported DirectStorage shield mode"
         );
         ensure!(
-            matches!(options.stream_speed_rule.as_str(), "" | "title" | "soft" | "off"),
+            STREAM_SPEED_RULES.contains(&options.stream_speed_rule.as_str()),
             "Choose a supported driving stream speed rule"
         );
         ensure!(
-            matches!(options.d3d12_bg_mode.as_str(), "" | "default" | "no-work"),
+            D3D12_BG_MODES.contains(&options.d3d12_bg_mode.as_str()),
             "Choose a supported D3D12 background mode"
         );
         ensure!(
-            matches!(options.sl_reflex_sleep.as_str(), "" | "auto" | "1" | "0"),
+            SL_REFLEX_SLEEP.contains(&options.sl_reflex_sleep.as_str()),
             "Choose a supported Streamline Reflex sleep mode"
         );
         ensure!(
-            matches!(options.tex_block_mb.as_str(), "" | "auto" | "64" | "128" | "256"),
+            TEX_BLOCKS_MB.contains(&options.tex_block_mb.as_str()),
             "Choose a supported texture heap block size"
         );
         ensure!(
-            matches!(options.copy_admit_reserve_mb.as_str(), "" | "auto" | "256" | "0"),
+            COPY_RESERVES_MB.contains(&options.copy_admit_reserve_mb.as_str()),
             "Choose a supported VRAM copy admission reserve"
         );
         ensure!(theme_preset_supported(&self.theme.preset), "Unknown theme");
@@ -920,6 +957,27 @@ impl Config {
         }
         Ok(())
     }
+}
+
+const PIPELINE_WORKERS: &[&str] = &["", "auto", "low", "medium", "high", "max"];
+const REFLEX_CPU_SLEEP: &[&str] = &["", "auto", "never", "always"];
+const DEFAULT_ON_OFF: &[&str] = &["", "default", "1", "0"];
+const STREAM_SPEED_RULES: &[&str] = &["", "title", "soft", "off"];
+const D3D12_BG_MODES: &[&str] = &["", "default", "no-work"];
+const SL_REFLEX_SLEEP: &[&str] = &["", "auto", "1", "0"];
+const TEX_BLOCKS_MB: &[&str] = &["", "auto", "64", "128", "256"];
+const COPY_RESERVES_MB: &[&str] = &["", "auto", "256", "0"];
+
+fn inflate_cache_supported(mb: Option<u64>) -> bool {
+    mb.is_none_or(|mb| mb <= 2048)
+}
+
+fn in_world_workers_supported(threads: Option<u8>) -> bool {
+    threads.is_none_or(|n| (1..=8).contains(&n))
+}
+
+fn dstorage_workers_supported(threads: Option<u8>) -> bool {
+    threads.is_none_or(|n| (1..=16).contains(&n))
 }
 
 fn resolution_supported(value: &str) -> bool {
@@ -1559,6 +1617,32 @@ mod tests {
             assert!(!text.contains(stale), "{stale} left in {text}");
         }
         assert_eq!(Config::load(dir.path()).unwrap(), loaded);
+    }
+
+    #[test]
+    fn invalid_tuning_values_are_repaired_in_every_profile() {
+        let bad = r#"{"pipelineWorkers":"ultra","reflexCpuSleep":"x","presentGate":"2","dstorageStoreZlib":"on",
+            "dstorageBarrierPrio":"x","dstorageShield":"x","streamSpeedRule":"fast","d3d12BgMode":"x","slReflexSleep":"2",
+            "inflateCacheMb":4096,"inWorldPipelineWorkers":0,"dstorageWorkers":64,"thinCap16t":true}"#;
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("launcher-config.json"),
+            format!(r#"{{"launch":{bad},"profiles":{{"Old":{{"launch":{bad},"settings":{{}}}}}}}}"#),
+        )
+        .unwrap();
+        let loaded = Config::load(dir.path()).unwrap();
+        loaded.validate().unwrap();
+        let wanted = LaunchOptions { thin_cap_16t: true, ..LaunchOptions::default() };
+        assert_eq!(loaded.launch, wanted);
+        assert_eq!(loaded.profiles["Old"].launch, wanted);
+        // Every accepted value is kept.
+        let good = r#"{"launch":{"pipelineWorkers":"max","presentGate":"0","streamSpeedRule":"soft","inflateCacheMb":2048,
+            "inWorldPipelineWorkers":8,"dstorageWorkers":16,"d3d12BgMode":"no-work"}}"#;
+        fs::write(dir.path().join("launcher-config.json"), good).unwrap();
+        let kept = Config::load(dir.path()).unwrap().launch;
+        assert_eq!((kept.pipeline_workers.as_str(), kept.present_gate.as_str()), ("max", "0"));
+        assert_eq!((kept.stream_speed_rule.as_str(), kept.d3d12_bg_mode.as_str()), ("soft", "no-work"));
+        assert_eq!((kept.inflate_cache_mb, kept.in_world_pipeline_workers, kept.dstorage_workers), (Some(2048), Some(8), Some(16)));
     }
 
     #[test]

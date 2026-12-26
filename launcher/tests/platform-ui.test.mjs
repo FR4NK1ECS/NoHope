@@ -9,7 +9,7 @@ import { runtimePlan } from '../src/runtimePlan.ts'
 
 const names = [
   'tx', 'esc', 'larpRootDir', 'openRuntimeFolder', 'updateMenu', 'checkForUpdates', 'showPreviousVersions',
-  'installUpdate', 'runRunnerAction', 'runnerBlocked', 'editRunner', 'commitRunner', 'restoreRunnerField',
+  'runRunnerAction', 'runnerBlocked', 'editRunner', 'commitRunner', 'restoreRunnerField',
   'requiredSetupFailure', 'syncRunnerControls', 'firstRunReady', 'launchProcess', 'changedSettings', 'resetOverrides',
   'resetSetting', 'resetActiveSettingsTab', 'refreshPcChecks', 'saveConfig', 'settingValue', 'reviewLauncherImport',
   'resolvePendingImport', 'updateActionbar', 'firstRunPlayHint', 'isFieldModified', 'isTitleModified', 'isLaunchModified', 'isAutoDefault',
@@ -59,23 +59,6 @@ test('System opens the selected component or root by ID and never asks for a dir
     ['open_runtime_folder', { larpExe: '/install/vodka.exe', id: 'dlss' }],
     ['open_runtime_folder', { larpExe: '/install/vodka.exe', id: null }],
   ])
-})
-
-test('manual releases exclude updater calls and Agility even with a stale catalog', async () => {
-  const s = fixture()
-  assert.match(s.updateMenu(), /vodka-linux-x86_64\.tar\.gz[^]*data-link="releases"/)
-  assert.doesNotMatch(s.updateMenu(), /check-update|previous-versions/)
-  await s.checkForUpdates(false)
-  await s.checkForUpdates(true)
-  await s.showPreviousVersions()
-  await s.installUpdate('0.7.0')
-  assert.deepEqual(s.calls, [])
-  const catalog = [{ id: 'agility' }, { id: 'sdl' }]
-  const plan = runtimePlan(catalog, undefined, {}, false)
-  assert.deepEqual([...plan.recommended, ...plan.optional].map(pkg => pkg.id), ['sdl'])
-  s.boot.platform.updateMode = 'automatic'
-  assert.match(s.updateMenu(), /check-update[^]*previous-versions/)
-  assert.deepEqual(runtimePlan(catalog, undefined, {}).recommended, catalog)
 })
 
 test('dry check, denied consent, confirmed install and failed recheck stay distinct', async () => {

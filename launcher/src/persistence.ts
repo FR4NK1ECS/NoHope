@@ -43,16 +43,16 @@ function saveConfig(flashLabel?: string, edit?: ConfigEdit, retryEdit?: () => Pr
     'gameLanguage',
     'disableNativeMods',
     'autoMinimize',
+    'closeOnLaunch',
+    'boostGamePriority',
+    'highPerfPowerPlan',
+    'autoGameMode',
     'steadierSound',
     'autoRuntimes',
     'gpuCrashDiagnostics',
     'gpuCrashAuto',
     'gameDisplay',
     'gameDisplayName',
-    'closeOnLaunch',
-    'boostGamePriority',
-    'highPerfPowerPlan',
-    'autoGameMode',
   ])
   if (state.config.activeProfile === 'Default' && Object.keys(state.boot.defaultLaunch)
     .some(key => !localLaunchKeys.has(key) && isLaunchModified(key as keyof LaunchOptions))) forkDefaultProfile()

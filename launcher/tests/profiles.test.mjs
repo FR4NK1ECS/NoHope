@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { runInNewContext } from 'node:vm'
@@ -23,7 +24,7 @@ function fixture() {
     definitions: new Map([['frame_rate', { inProfiles: true }], ['controller_speaker', { inProfiles: false }],
       ['controller_remap_cross', { inProfiles: false }], ['controller_remap_circle', { inProfiles: false }]]),
     settingsQueue: Promise.resolve(), configQueue: Promise.resolve(), bindingsQueue: Promise.resolve(),
-    window: { clearTimeout() {} }, document: { querySelectorAll: () => [select] },
+    window: { clearTimeout() {} }, document: { querySelector: () => null, querySelectorAll: () => [select] },
     t: text => text, tx: text => text, el() {}, structuredClone,
     updateSyncPill() {}, updateChrome() {}, refreshSettings() {}, refreshProfileControls() {},
     renderPane() { calls.push('render') }, clearTrimUndo() { calls.push('clear') },
@@ -161,7 +162,8 @@ test('invisible names stay in the editor, while Unicode names keep their shaping
     const name = 'می\u200cخواهم'
     await app.editProfile({ kind, name })
     assert.equal(app.config.activeProfile, name)
-    assert.equal(app.notice, undefined)
+    if (kind === 'create') assert.match(app.notice, /created with default settings/)
+    else assert.equal(app.notice, undefined)
   }
 })
 
@@ -235,4 +237,17 @@ test('mod switches queue behind saves, require delete confirmation and preserve 
   assert.equal(app.calls.at(-1), 'delete')
   assert.equal(app.config.launch.disableNativeMods, false)
   assert.equal(app.editingProfile, false)
+})
+
+test('the options kept on each PC are the same in the three places that list them', () => {
+  const read = path => readFileSync(new URL('../' + path, import.meta.url), 'utf8').replaceAll('\r\n', '\n')
+  const quoted = text => [...text.matchAll(/['"](\w+)['"]/g)].map(m => m[1]).sort()
+  const camel = name => name.replace(/_(\w)/g, (_, letter) => letter.toUpperCase())
+  const saving = quoted(read('src/persistence.ts').match(/localLaunchKeys = new Set<string>\(\[([^\]]+)\]/)[1])
+  const sharing = quoted(read('src-tauri/src/profiles.rs').match(/for local_key in \[([^\]]+)\]/)[1])
+  const stripped = read('src-tauri/src/config.rs').match(/fn portable\(&self\) -> Self \{([^]+?)\.\.self\.clone\(\)/)[1]
+  const portable = [...stripped.matchAll(/^ +(\w+): defaults\./gm)].map(m => camel(m[1])).sort()
+  assert.ok(saving.includes('closeOnLaunch') && saving.length === 16)
+  assert.deepEqual(sharing, saving)
+  assert.deepEqual(portable, saving)
 })

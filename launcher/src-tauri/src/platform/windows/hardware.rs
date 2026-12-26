@@ -117,8 +117,22 @@ fn describe(adapters: Vec<Adapter>, os: String) -> Hardware {
         display_width: None,
         display_height: None,
         logical_cores: std::thread::available_parallelism().map_or(1, usize::from),
+        ram_bytes: ram_bytes(),
         os,
     }
+}
+
+fn ram_bytes() -> Option<u64> {
+    use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    let mut memory = MEMORYSTATUSEX { dwLength: size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
+    // SAFETY: a live structure of the length it states.
+    unsafe { GlobalMemoryStatusEx(&mut memory) }.ok()?;
+    Some(memory.ullTotalPhys)
+}
+
+#[test]
+fn the_ram_of_this_pc_is_known() {
+    assert!(ram_bytes().is_some_and(|bytes| bytes > 1 << 30));
 }
 
 // Preserve the legacy driver label alongside the full version for triage.

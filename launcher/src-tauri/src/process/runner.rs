@@ -28,6 +28,43 @@ fn clarify_umu_probe(line: &mut Line, core: &Path) {
 
 const MAX_LAUNCHER_LOG_BYTES: u64 = 5 * 1024 * 1024;
 
+/// How long a launcher that closes on Play stays to see the game start.
+const STARTUP_WATCH: Duration = Duration::from_secs(8);
+
+/// Without a launcher to read it, the game's output goes to `game.log`
+/// (the run before it: `game.previous.log`), so that a crash leaves a trace.
+fn send_to_game_log(game: &mut Command, logs: &Path) -> std::io::Result<PathBuf> {
+    game.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).env("NO_COLOR", "1");
+    fs::create_dir_all(logs)?;
+    let path = logs.join("game.log");
+    let _ = fs::rename(&path, logs.join("game.previous.log"));
+    let file = File::create(&path)?;
+    game.stdout(file.try_clone()?).stderr(file);
+    Ok(path)
+}
+
+#[test]
+fn a_detached_game_keeps_this_log_and_the_previous_one() {
+    let temp = tempfile::tempdir().unwrap();
+    let logs = temp.path().join("logs");
+    for text in ["first", "second", "third"] {
+        #[cfg(windows)]
+        let mut game = Command::new("cmd");
+        #[cfg(windows)]
+        game.args(["/c", &format!("echo {text}& echo {text}-error 1>&2")]);
+        #[cfg(not(windows))]
+        let mut game = Command::new("sh");
+        #[cfg(not(windows))]
+        game.args(["-c", &format!("echo {text}; echo {text}-error >&2")]);
+        let path = send_to_game_log(&mut game, &logs).unwrap();
+        assert!(game.status().unwrap().success());
+        let kept = fs::read_to_string(path).unwrap();
+        assert!(kept.contains(text) && kept.contains(&format!("{text}-error")), "{kept}");
+    }
+    assert!(fs::read_to_string(logs.join("game.previous.log")).unwrap().starts_with("second"));
+    assert_eq!(fs::read_dir(&logs).unwrap().count(), 2);
+}
+
 fn open_launcher_log(logs: &Path) -> std::io::Result<File> {
     fs::create_dir_all(logs)?;
     let path = logs.join("launcher.log");
@@ -461,24 +498,53 @@ impl Runner {
                     res.apps.join(", ")
                 ));
             }
+            if !res.left_open.is_empty() {
+                output.note(format!("Auto Game Mode left open: {}", res.left_open.join(", ")));
+            }
         }
+        let base = output.app.state::<crate::Launcher>().base.clone();
+        let close_on_launch = kind == Kind::Play && config.launch.close_on_launch && !crate::platform::WRAPPED;
         let power_guard = if kind == Kind::Play && config.launch.high_perf_power_plan {
-            Some(crate::cpu_watch::PowerPlanGuard::activate())
+            if close_on_launch {
+                // Nobody would be left to put the previous plan back.
+                output.note("The Windows power plan stays as it is because the launcher closes on Play.");
+                None
+            } else {
+                crate::cpu_watch::PowerPlanGuard::activate(&base)
+            }
         } else {
             None
         };
-        if kind == Kind::Play && config.launch.close_on_launch && !crate::platform::WRAPPED {
+        if close_on_launch {
             let mut detached = first;
-            detached
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null());
-            let running = crate::platform::RunningChild::spawn(detached, &mut output.installation)?;
+            let log = send_to_game_log(&mut detached, &base.join("logs"));
+            match &log {
+                Ok(path) => output.note(format!("The game writes its log to {}", path.display())),
+                Err(error) => output.note(format!("The game's log is not kept: {error}")),
+            }
+            self.check_cancelled()?;
+            let mut running = crate::platform::RunningChild::spawn(detached, &mut output.installation)?;
             if config.launch.boost_game_priority {
                 let _ = crate::cpu_watch::set_process_above_normal(running.child.id());
             }
-            if let Some(guard) = power_guard {
-                guard.keep();
+            // A game that fails at once needs the launcher to say so.
+            let until = Instant::now() + STARTUP_WATCH;
+            loop {
+                let cancelled = self.active.lock().unwrap().cancelled;
+                // A game asked to stop is watched until it is gone.
+                if !cancelled && Instant::now() >= until {
+                    break;
+                }
+                if let Some(exit) = running.poll(cancelled)? {
+                    output.installation.reaped();
+                    self.check_cancelled()?;
+                    if exit.success() {
+                        break;
+                    }
+                    let log = log.map_or_else(|_| "logs".to_owned(), |path| path.display().to_string());
+                    anyhow::bail!("The game closed while starting ({exit}). Its log is in {log}");
+                }
+                thread::sleep(Duration::from_millis(100));
             }
             drop(running);
             if let Some(window) = output.app.get_webview_window("main") {

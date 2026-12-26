@@ -1422,6 +1422,7 @@ mod tests {
     #[test]
     fn every_palette_has_an_explicit_windows_caption() {
         for (preset, [r, g, b], dark) in [
+            ("crimson", [0x09, 0x09, 0x0a], true),
             ("ember", [0x0c, 0x0b, 0x0a], true),
             ("obsidian", [0x0c, 0x0c, 0x0c], true),
             ("paper", [0xf7, 0xf6, 0xf3], false),
