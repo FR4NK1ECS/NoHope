@@ -1,13 +1,13 @@
 {
   "schema_version": 1,
-  "updated_utc": "2026-12-26",
+  "updated_utc": "2026-12-27",
   "entries": [
     {
       "id": "ref-5700x3d-4070s-12g-hdd-01",
       "vodka_version": "0.9.2",
       "source": "virage",
-      "runs_count": 2,
-      "date_utc": "2026-12-26",
+      "runs_count": 1,
+      "date_utc": "2026-12-27",
       "cpu_label": "AMD Ryzen 7 5700X3D",
       "cpu_family": "amd_x3d",
       "cpu_cores": 16,
@@ -28,17 +28,17 @@
       "fg_effective": "6x",
       "preset_id": "vram-12gb-opt",
       "cache_override": "0",
-      "avg_fps": 37.43,
-      "low_1pct_fps": 22.17,
-      "worst_ms": 52.12,
-      "hitches_50ms": 3,
-      "vram_peak_mb": 7019,
-      "ram_peak_mb": 13444,
+      "avg_fps": 41.03,
+      "low_1pct_fps": 24.76,
+      "worst_ms": 46.98,
+      "hitches_50ms": 0,
+      "vram_peak_mb": 6823,
+      "ram_peak_mb": 15004,
       "reflex_stalls_ms": 0.0,
       "stutter": "ninguno",
       "notes": [
-        "Con caché en HDD, LARP_DSTORAGE_CACHE_GB=0 bajó el peor cuadro a 220 km/h de 128 ms a 51–52 ms.",
-        "LARP_CARD_HEAP_MB=32 + mips/reserva en Auto ahorraron −1.40 GB de VRAM y eliminaron stalls de Reflex (0.0 ms)."
+        "RAM DDR4-3200 (XMP/DOCP) + Resizable BAR ON: 41.0 FPS reales (+3.6 FPS / +9.6 %), 0 tirones a 220 km/h (peor cuadro 47.0 ms) y pool Bind 100 % en VRAM local.",
+        "Con caché en HDD, LARP_DSTORAGE_CACHE_GB=0 + LARP_CARD_HEAP_MB=32 mantuvieron 6.66 GB (6,823 MiB) de VRAM pico y 0.0 ms stalls de Reflex. Consejo: activa XMP/DOCP y ReBAR en BIOS."
       ]
     },
     {
