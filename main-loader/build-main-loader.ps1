@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent $PSScriptRoot
 $src  = Join-Path $PSScriptRoot 'vodka-loader.cs'
@@ -28,6 +28,7 @@ $cscArgs = @(
     '/warnaserror+',
     '/r:System.Windows.Forms.dll',
     '/r:System.Drawing.dll',
+    '/r:System.Web.Extensions.dll',
     "/out:$dest"
 )
 if (Test-Path $ico) { $cscArgs += "/win32icon:$ico" }
@@ -41,3 +42,10 @@ $sizeKb = [Math]::Round((Get-Item $dest).Length / 1KB, 1)
 $hash = (Get-FileHash -LiteralPath $src -Algorithm SHA256).Hash
 Write-Host "==> Desplegado: $dest ($sizeKb KB)"
 Write-Host "==> SHA-256 vodka-loader.cs: $hash"
+
+$dbSrc = Join-Path $PSScriptRoot 'benchmarks-db.json'
+$dbDst = Join-Path (Split-Path -Parent $dest) 'benchmarks-db.json'
+if (Test-Path $dbSrc) {
+    Copy-Item -LiteralPath $dbSrc -Destination $dbDst -Force
+    Write-Host "==> Catálogo copiado: $dbDst"
+}

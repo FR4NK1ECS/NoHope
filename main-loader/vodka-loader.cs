@@ -19,10 +19,11 @@
 // Compilar con el csc.exe de Windows (.NET Framework 4.6+, C# 5):
 //   C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /codepage:65001
 //     /target:winexe /platform:x64 /optimize+ /warn:4
-//     /r:System.Windows.Forms.dll /r:System.Drawing.dll
+//     /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll
 //     /out:vodka-loader.exe vodka-loader.cs
 
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -33,6 +34,7 @@ using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Web.Script.Serialization;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -3775,7 +3777,10 @@ static class PcAnalyzer
         public double RamTotalGb, RamAvailGb;
         public string DiskTier = "SSD", DiskDetail = "";
         public double DiskReadMbSec;
-        public string CacheDiskTier = "", CacheDriveLabel = "";
+        public string GameDriveLabel = "", GameStorage = "unknown", GameFreeBucket = "healthy";
+        public double GameFreeGb;
+        public string CacheDiskTier = "", CacheDriveLabel = "", CacheStorage = "unknown", CacheFreeBucket = "healthy";
+        public double CacheFreeGb;
         public bool CacheDiskKnown, CacheOnHdd;
         public int ScreenW, ScreenH, ScreenHz;
 
@@ -3803,7 +3808,92 @@ static class PcAnalyzer
         public string RecSteadierSound = "0";
         public string RecCloseOnLaunch = "1";
         public string RecBoostPriority = "1";
+        public BenchDb.MatchResult BestMatch;
         public readonly List<string> Notes = new List<string>();
+    }
+
+    public static double FreeGbOf(string path)
+    {
+        try
+        {
+            if (string.IsNullOrEmpty(path)) return 0;
+            string root = Path.GetPathRoot(path);
+            if (string.IsNullOrEmpty(root)) return 0;
+            return new DriveInfo(root).AvailableFreeSpace / 1073741824.0;
+        }
+        catch { return 0; }
+    }
+
+    public static string FreeBucket(double freeGb)
+    {
+        if (freeGb <= 0) return "healthy";
+        if (freeGb < 15.0) return "critical";
+        if (freeGb < 35.0) return "tight";
+        return "healthy";
+    }
+
+    public static string FreeBucketLabel(string bucket)
+    {
+        if (bucket == "critical") return "Crítico (<15 GB)";
+        if (bucket == "tight") return "Justo (15–35 GB)";
+        return "Holgado";
+    }
+
+    public static Report QuickSnapshot(string gameDir, string cacheDir, List<Gpu.Adapter> gpus, string targetConsole)
+    {
+        var r = new Report { CpuThreads = Environment.ProcessorCount };
+        r.CpuName = ReadCpuName();
+        ReadRam(out r.RamTotalGb, out r.RamAvailGb);
+        Gpu.PrimaryMode(out r.ScreenW, out r.ScreenH, out r.ScreenHz);
+        Gpu.Adapter best = gpus == null ? null : gpus.OrderByDescending(a => a.VramGb).FirstOrDefault();
+        if (best != null)
+        {
+            r.GpuName = best.Name;
+            r.VramGb = best.VramGb;
+            r.Nvidia = best.Nvidia;
+            r.GpuArch = best.Nvidia ? Gpu.Architecture(best.Name) : "";
+        }
+        FillStorageInfo(r, gameDir, cacheDir);
+        BuildRecommendation(r, targetConsole);
+        return r;
+    }
+
+    static void FillStorageInfo(Report r, string gameDir, string cacheDir)
+    {
+        string gameProbePath = !string.IsNullOrEmpty(gameDir) ? gameDir : (!string.IsNullOrEmpty(cacheDir) ? cacheDir : Program.Here);
+        try { r.GameDriveLabel = (Path.GetPathRoot(gameProbePath) ?? "").TrimEnd('\\'); } catch { r.GameDriveLabel = ""; }
+        r.GameFreeGb = FreeGbOf(gameProbePath);
+        r.GameFreeBucket = FreeBucket(r.GameFreeGb);
+        bool? gameHdd = TryDetectHdd(gameProbePath);
+        if (gameHdd == true) { r.DiskTier = "Disco mecánico / HDD"; r.GameStorage = "hdd"; }
+        else if (gameHdd == false) { r.DiskTier = r.DiskReadMbSec >= 900 ? "NVMe / SSD rápido" : "SSD SATA / NVMe"; r.GameStorage = "ssd"; }
+        else if (r.DiskReadMbSec >= 900) { r.DiskTier = "NVMe / SSD rápido"; r.GameStorage = "ssd"; }
+        else if (r.DiskReadMbSec >= 240) { r.DiskTier = "SSD SATA / NVMe"; r.GameStorage = "ssd"; }
+        else if (r.DiskReadMbSec > 0) { r.DiskTier = "Disco lento / HDD"; r.GameStorage = "hdd"; }
+        else { r.DiskTier = "No medido"; r.GameStorage = "unknown"; }
+
+        string cachePath = !string.IsNullOrEmpty(cacheDir) ? cacheDir : Program.Here;
+        try { r.CacheDriveLabel = (Path.GetPathRoot(cachePath) ?? "").TrimEnd('\\'); } catch { r.CacheDriveLabel = ""; }
+        r.CacheFreeGb = FreeGbOf(cachePath);
+        r.CacheFreeBucket = FreeBucket(r.CacheFreeGb);
+        bool? cacheHdd = TryDetectHdd(cachePath);
+        if (cacheHdd.HasValue)
+        {
+            r.CacheDiskKnown = true;
+            r.CacheOnHdd = cacheHdd.Value;
+            r.CacheStorage = cacheHdd.Value ? "hdd" : "ssd";
+            r.CacheDiskTier = cacheHdd.Value ? "HDD (mecánico)" : "SSD";
+        }
+        else if (r.CacheDriveLabel != "" && r.DiskDetail.StartsWith(r.CacheDriveLabel, StringComparison.OrdinalIgnoreCase) && r.DiskReadMbSec > 0 && r.DiskReadMbSec < 220)
+        {
+            r.CacheOnHdd = true;
+            r.CacheStorage = "hdd";
+            r.CacheDiskTier = "Disco lento / HDD";
+        }
+        else
+        {
+            r.CacheStorage = r.GameDriveLabel != "" && r.GameDriveLabel.Equals(r.CacheDriveLabel, StringComparison.OrdinalIgnoreCase) ? r.GameStorage : "unknown";
+        }
     }
 
     public static string ConsoleLabel(string id)
@@ -3812,6 +3902,8 @@ static class PcAnalyzer
         if (id == "series-x") return "Series X";
         return "Series S";
     }
+
+    public static string ReadCpuNamePublic() { return ReadCpuName(); }
 
     static string ReadCpuName()
     {
@@ -3997,29 +4089,7 @@ static class PcAnalyzer
         if (isCancelled != null && isCancelled()) return r;
         progress(82, "Probando velocidad y tipo de disco (juego y caché)…");
         r.DiskReadMbSec = RunDiskProbe(gameDir, cacheDir, isCancelled, out r.DiskDetail);
-        string gameProbePath = !string.IsNullOrEmpty(gameDir) ? gameDir : (!string.IsNullOrEmpty(cacheDir) ? cacheDir : Program.Here);
-        bool? gameHdd = TryDetectHdd(gameProbePath);
-        if (gameHdd == true) r.DiskTier = "Disco mecánico / HDD";
-        else if (gameHdd == false) r.DiskTier = r.DiskReadMbSec >= 900 ? "NVMe / SSD rápido" : "SSD SATA / NVMe";
-        else if (r.DiskReadMbSec >= 900) r.DiskTier = "NVMe / SSD rápido";
-        else if (r.DiskReadMbSec >= 240) r.DiskTier = "SSD SATA / NVMe";
-        else if (r.DiskReadMbSec > 0) r.DiskTier = "Disco lento / HDD";
-        else r.DiskTier = "No medido";
-
-        string cachePath = !string.IsNullOrEmpty(cacheDir) ? cacheDir : Program.Here;
-        try { r.CacheDriveLabel = (Path.GetPathRoot(cachePath) ?? "").TrimEnd('\\'); } catch { r.CacheDriveLabel = ""; }
-        bool? cacheHdd = TryDetectHdd(cachePath);
-        if (cacheHdd.HasValue)
-        {
-            r.CacheDiskKnown = true;
-            r.CacheOnHdd = cacheHdd.Value;
-            r.CacheDiskTier = cacheHdd.Value ? "HDD (mecánico)" : "SSD";
-        }
-        else if (r.CacheDriveLabel != "" && r.DiskDetail.StartsWith(r.CacheDriveLabel, StringComparison.OrdinalIgnoreCase) && r.DiskReadMbSec > 0 && r.DiskReadMbSec < 220)
-        {
-            r.CacheOnHdd = true;
-            r.CacheDiskTier = "Disco lento / HDD";
-        }
+        FillStorageInfo(r, gameDir, cacheDir);
 
         if (isCancelled != null && isCancelled()) return r;
         progress(95, "Calculando configuración para " + ConsoleLabel(targetConsole) + "…");
@@ -4066,7 +4136,8 @@ static class PcAnalyzer
         if (r.VramGb >= 11.5 && r.RamTotalGb >= 23.0)   // 24 GB instalados
         {
             r.RecPresetId = "vram-12gb-opt";
-            r.RecPresetLabel = r.VramGb >= 15.0 ? "GPU 16 GB+ VRAM · SSD (0 % pérdida)" : "GPU 12 GB+ VRAM · SSD (0 % pérdida)";
+            string diskTag = r.CacheOnHdd ? "HDD" : "SSD";
+            r.RecPresetLabel = (r.VramGb >= 15.0 ? "GPU 16 GB+ VRAM" : "GPU 12 GB+ VRAM") + " · " + diskTag + " (0 % pérdida)";
             r.RecSteadierSound = "1";
             string heapNote = r.VramGb >= 15.0 ? "heaps Auto" : "heaps 32 MiB";
             if (isPro)
@@ -4206,8 +4277,16 @@ static class PcAnalyzer
             if (r.CacheDiskKnown)
                 r.Notes.Add("Caché en SSD (" + r.CacheDriveLabel + "): BCPack en disco queda en Auto (16 GB) para acelerar cargas entre sesiones.");
         }
+        if (r.GameFreeBucket == "critical" || r.CacheFreeBucket == "critical")
+        {
+            string lowDrive = r.GameFreeBucket == "critical" ? r.GameDriveLabel : r.CacheDriveLabel;
+            double lowGb = r.GameFreeBucket == "critical" ? r.GameFreeGb : r.CacheFreeGb;
+            r.Notes.Add("ALERTA ESPACIO LIBRE (" + lowDrive + " · " + lowGb.ToString("0.0") + " GB libres < 15 GB): en pruebas reales un disco casi lleno provocó cinemáticas borrosas, texturas plastilina y CPU al 100 %. Mueve la caché/shaders a otro disco en Avanzado (si es HDD, deja LARP_DSTORAGE_CACHE_GB=0).");
+        }
         if (r.DiskReadMbSec > 0 && r.DiskReadMbSec < 240 && !r.CacheOnHdd)
             r.Notes.Add("Lectura de disco moderada/lenta: evita mover la carpeta del juego a un HDD y mantén caché Zlib en RAM.");
+
+        r.BestMatch = BenchDb.FindBestMatch(r);
 
         r.Summary = (r.VramWarning ? "⚠ " : "") + ConsoleLabel(target)
             + " · " + r.RecPresetLabel
@@ -4216,27 +4295,1103 @@ static class PcAnalyzer
     }
 }
 
+// Catálogo local 100 % offline de PCs probados (benchmarks-db.json), motor de
+// similitud con compuertas de seguridad, generador anónimo opt-in y curador.
+static class BenchDb
+{
+    public const string RepoNewIssueUrl = "https://github.com/FR4NK1ECS/NoHope/issues/new";
+    static readonly Encoding Utf8NoBom = new UTF8Encoding(false);
+    static readonly Regex PathLeakRx = new Regex(@"([A-Za-z]:[\\/]|[\\/]Users[\\/]|/home/|\\\\[A-Za-z0-9_.-]+\\)", RegexOptions.IgnoreCase);
+
+    public class Entry
+    {
+        public string Id = "", VodkaVersion = "0.9.2", Source = "manual_f9", DateUtc = "";
+        public int RunsCount = 1;
+        public string CpuLabel = "", CpuFamily = "", GpuVendor = "", GpuArch = "", GpuLabel = "";
+        public int CpuCores;
+        public double CpuSingleScore, VramGb;
+        public int RamGb;
+        public string GameStorage = "unknown", CacheStorage = "unknown";
+        public string GameFreeBucket = "healthy", CacheFreeBucket = "healthy";
+        public string Console = "series-s", OutputRes = "1920x1080", Upscaler = "dlss", UpscalerMode = "quality", FgEffective = "off";
+        public string PresetId = "vram-12gb-opt", CacheOverride = "";
+        public double AvgFps, Low1PctFps, WorstMs, ReflexStallsMs;
+        public int Hitches50Ms, VramPeakMb, RamPeakMb;
+        public string Stutter = "ninguno";
+        public readonly List<string> Notes = new List<string>();
+    }
+
+    public class MatchResult
+    {
+        public Entry Entry;
+        public int Score;
+        public string TierLabel = "Sin referencia cercana", TierKind = "low";
+        public bool CanApply, VramGateBlocked, VendorDiff, StorageDiff;
+        public readonly List<string> DiffLines = new List<string>();
+        public int DbCount;
+    }
+
+    public static string DbPath { get { return Path.Combine(Program.Here, "benchmarks-db.json"); } }
+
+    public static string DevDbPath
+    {
+        get
+        {
+            try
+            {
+                string parent = Path.GetFullPath(Path.Combine(Program.Here, ".."));
+                string p = Path.Combine(parent, "main-loader", "benchmarks-db.json");
+                return File.Exists(p) ? p : null;
+            }
+            catch { return null; }
+        }
+    }
+
+    public static int Count() { return Load().Count; }
+
+    static string Str(IDictionary<string, object> d, string k, string def = "")
+    {
+        object v;
+        return d != null && d.TryGetValue(k, out v) && v != null ? Convert.ToString(v, CultureInfo.InvariantCulture).Trim() : def;
+    }
+
+    static bool Finite(double v) { return !double.IsNaN(v) && !double.IsInfinity(v); }
+
+    static double Num(IDictionary<string, object> d, string k, double def = 0)
+    {
+        object v;
+        if (d == null || !d.TryGetValue(k, out v) || v == null) return def;
+        double parsed;
+        if (!double.TryParse(Convert.ToString(v, CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) return def;
+        return Finite(parsed) ? parsed : def;
+    }
+
+    static int IntVal(IDictionary<string, object> d, string k, int def = 0)
+    {
+        return (int)Math.Round(Num(d, k, def));
+    }
+
+    public static bool ContainsPersonalPath(string s)
+    {
+        return !string.IsNullOrEmpty(s) && PathLeakRx.IsMatch(s);
+    }
+
+    public static string DetectCpuFamily(string cpuName)
+    {
+        string s = (cpuName ?? "").ToLowerInvariant();
+        if (s.Contains("x3d")) return "amd_x3d";
+        if (s.Contains("ryzen") || s.Contains("amd")) return "amd";
+        if (s.Contains("intel") || s.Contains("core")) return "intel";
+        return "other";
+    }
+
+    public static string DetectGpuVendor(string gpuName, bool nvidiaHint)
+    {
+        string s = (gpuName ?? "").ToLowerInvariant();
+        if (nvidiaHint || s.Contains("nvidia") || s.Contains("geforce") || s.Contains("rtx") || s.Contains("gtx")) return "nvidia";
+        if (s.Contains("radeon") || s.Contains("amd") || s.Contains("rx ")) return "amd";
+        if (s.Contains("intel") || s.Contains("arc")) return "intel";
+        return "other";
+    }
+
+    public static string CleanHwLabel(string raw, int maxLen)
+    {
+        string s = Regex.Replace((raw ?? "").Trim(), @"\s+", " ");
+        s = Regex.Replace(s, @"(NVIDIA GeForce |AMD |Intel\(R\) |Core\(TM\) |Processor|\(R\)|\(TM\))", "", RegexOptions.IgnoreCase).Trim();
+        s = Regex.Replace(s, @"\s+", " ");
+        if (s.Length > maxLen) s = s.Substring(0, maxLen).Trim();
+        return s;
+    }
+
+    public static bool ValidateEntry(Entry e, out List<string> errors)
+    {
+        errors = new List<string>();
+        if (e == null) { errors.Add("Entrada vacía."); return false; }
+        if (string.IsNullOrEmpty(e.CpuLabel)) errors.Add("Falta modelo de CPU.");
+        if (string.IsNullOrEmpty(e.GpuLabel)) errors.Add("Falta modelo de GPU.");
+        if (e.CpuCores < 1 || e.CpuCores > 256) errors.Add("Hilos de CPU fuera de rango (1–256): " + e.CpuCores);
+        if (!Finite(e.CpuSingleScore) || e.CpuSingleScore < 0) errors.Add("Score de CPU inválido.");
+        if (!Finite(e.VramGb) || e.VramGb < 2.0 || e.VramGb > 64.0) errors.Add("VRAM fuera de rango físico (2–64 GB): " + e.VramGb.ToString("0.0", CultureInfo.InvariantCulture));
+        if (e.RamGb < 4 || e.RamGb > 512) errors.Add("RAM fuera de rango físico (4–512 GB): " + e.RamGb);
+        if (!Finite(e.AvgFps) || (e.AvgFps != 0 && (e.AvgFps < 5.0 || e.AvgFps > 300.0))) errors.Add("FPS promedio fuera de rango físico (5–300): " + e.AvgFps.ToString("0.0", CultureInfo.InvariantCulture));
+        if (!Finite(e.Low1PctFps) || e.Low1PctFps < 0 || (e.Low1PctFps > 0 && (e.Low1PctFps < 1.0 || e.Low1PctFps > 300.0))) errors.Add("1% low fuera de rango (1–300).");
+        if (!Finite(e.WorstMs) || e.WorstMs < 0 || e.WorstMs > 5000.0) errors.Add("Peor cuadro (ms) fuera de rango.");
+        if (!Finite(e.ReflexStallsMs) || e.ReflexStallsMs < -1.0 || e.ReflexStallsMs > 5000.0) errors.Add("Reflex stalls fuera de rango.");
+        if (e.Hitches50Ms < 0 || e.RamPeakMb < 0) errors.Add("Contadores negativos no permitidos.");
+        if (e.VramPeakMb < 0 || (e.VramPeakMb > 0 && (e.VramPeakMb < 1000 || e.VramPeakMb > 65536))) errors.Add("VRAM pico fuera de rango (1–64 GB).");
+        if (e.PresetId == "vram-12gb-opt" && e.VramGb < 11.5) errors.Add("Incoherencia: preset vram-12gb-opt requiere al menos 11.5 GB de VRAM.");
+        if (ContainsPersonalPath(e.CpuLabel) || ContainsPersonalPath(e.GpuLabel) || ContainsPersonalPath(e.Id)
+            || e.Notes.Any(n => ContainsPersonalPath(n)))
+            errors.Add("Se detectó una ruta local o dato personal no permitido.");
+        return errors.Count == 0;
+    }
+
+    static Entry FromDict(IDictionary<string, object> d)
+    {
+        var e = new Entry
+        {
+            Id = Str(d, "id"),
+            VodkaVersion = Str(d, "vodka_version", "0.9.2"),
+            Source = Str(d, "source", "manual_f9"),
+            RunsCount = Math.Max(1, IntVal(d, "runs_count", 1)),
+            DateUtc = Str(d, "date_utc", DateTime.UtcNow.ToString("yyyy-MM-dd")),
+            CpuLabel = Str(d, "cpu_label"),
+            CpuFamily = Str(d, "cpu_family"),
+            CpuCores = IntVal(d, "cpu_cores", 0),
+            CpuSingleScore = Num(d, "cpu_single_score", 0),
+            GpuVendor = Str(d, "gpu_vendor"),
+            GpuArch = Str(d, "gpu_arch"),
+            GpuLabel = Str(d, "gpu_label"),
+            VramGb = Num(d, "vram_gb", 0),
+            RamGb = IntVal(d, "ram_gb", 0),
+            GameStorage = Str(d, "game_storage", "unknown").ToLowerInvariant(),
+            CacheStorage = Str(d, "cache_storage", "unknown").ToLowerInvariant(),
+            GameFreeBucket = Str(d, "game_free_bucket", "healthy").ToLowerInvariant(),
+            CacheFreeBucket = Str(d, "cache_free_bucket", "healthy").ToLowerInvariant(),
+            Console = Str(d, "console", "series-s").ToLowerInvariant(),
+            OutputRes = Str(d, "output_res", "1920x1080"),
+            Upscaler = Str(d, "upscaler", "dlss").ToLowerInvariant(),
+            UpscalerMode = Str(d, "upscaler_mode", "quality").ToLowerInvariant(),
+            FgEffective = Str(d, "fg_effective", "off").ToLowerInvariant(),
+            PresetId = Str(d, "preset_id", "vram-12gb-opt"),
+            CacheOverride = Str(d, "cache_override", ""),
+            AvgFps = Num(d, "avg_fps", 0),
+            Low1PctFps = Num(d, "low_1pct_fps", 0),
+            WorstMs = Num(d, "worst_ms", 0),
+            Hitches50Ms = IntVal(d, "hitches_50ms", 0),
+            VramPeakMb = IntVal(d, "vram_peak_mb", 0),
+            RamPeakMb = IntVal(d, "ram_peak_mb", 0),
+            ReflexStallsMs = Num(d, "reflex_stalls_ms", 0),
+            Stutter = Str(d, "stutter", "ninguno").ToLowerInvariant(),
+        };
+        if (e.CpuFamily == "") e.CpuFamily = DetectCpuFamily(e.CpuLabel);
+        if (e.GpuVendor == "") e.GpuVendor = DetectGpuVendor(e.GpuLabel, false);
+        object notesObj;
+        if (d.TryGetValue("notes", out notesObj) && notesObj is IEnumerable && !(notesObj is string))
+        {
+            foreach (object n in (IEnumerable)notesObj)
+            {
+                string line = n == null ? "" : n.ToString().Trim();
+                if (line != "") e.Notes.Add(line);
+            }
+        }
+        return e;
+    }
+
+    static string Js(string s)
+    {
+        if (s == null) return "\"\"";
+        var sb = new StringBuilder("\"");
+        foreach (char c in s)
+        {
+            if (c == '\\') sb.Append("\\\\");
+            else if (c == '"') sb.Append("\\\"");
+            else if (c == '\r') sb.Append("\\r");
+            else if (c == '\n') sb.Append("\\n");
+            else if (c == '\t') sb.Append("\\t");
+            else if (c < 32) sb.Append("\\u" + ((int)c).ToString("x4"));
+            else sb.Append(c);
+        }
+        sb.Append("\"");
+        return sb.ToString();
+    }
+
+    static string Jn(double v, string fmt) { return v.ToString(fmt, CultureInfo.InvariantCulture); }
+
+    public static string SerializeEntry(Entry e, string indent)
+    {
+        string i1 = indent, i2 = indent + "  ";
+        var sb = new StringBuilder();
+        sb.AppendLine(i1 + "{");
+        sb.AppendLine(i2 + "\"id\": " + Js(e.Id) + ",");
+        sb.AppendLine(i2 + "\"vodka_version\": " + Js(e.VodkaVersion) + ",");
+        sb.AppendLine(i2 + "\"source\": " + Js(e.Source) + ",");
+        sb.AppendLine(i2 + "\"runs_count\": " + e.RunsCount + ",");
+        sb.AppendLine(i2 + "\"date_utc\": " + Js(e.DateUtc) + ",");
+        sb.AppendLine(i2 + "\"cpu_label\": " + Js(e.CpuLabel) + ",");
+        sb.AppendLine(i2 + "\"cpu_family\": " + Js(e.CpuFamily) + ",");
+        sb.AppendLine(i2 + "\"cpu_cores\": " + e.CpuCores + ",");
+        sb.AppendLine(i2 + "\"cpu_single_score\": " + Jn(Math.Round(e.CpuSingleScore), "0") + ",");
+        sb.AppendLine(i2 + "\"gpu_vendor\": " + Js(e.GpuVendor) + ",");
+        sb.AppendLine(i2 + "\"gpu_arch\": " + Js(e.GpuArch) + ",");
+        sb.AppendLine(i2 + "\"gpu_label\": " + Js(e.GpuLabel) + ",");
+        sb.AppendLine(i2 + "\"vram_gb\": " + Jn(e.VramGb, "0.0") + ",");
+        sb.AppendLine(i2 + "\"ram_gb\": " + e.RamGb + ",");
+        sb.AppendLine(i2 + "\"game_storage\": " + Js(e.GameStorage) + ",");
+        sb.AppendLine(i2 + "\"cache_storage\": " + Js(e.CacheStorage) + ",");
+        sb.AppendLine(i2 + "\"game_free_bucket\": " + Js(e.GameFreeBucket) + ",");
+        sb.AppendLine(i2 + "\"cache_free_bucket\": " + Js(e.CacheFreeBucket) + ",");
+        sb.AppendLine(i2 + "\"console\": " + Js(e.Console) + ",");
+        sb.AppendLine(i2 + "\"output_res\": " + Js(e.OutputRes) + ",");
+        sb.AppendLine(i2 + "\"upscaler\": " + Js(e.Upscaler) + ",");
+        sb.AppendLine(i2 + "\"upscaler_mode\": " + Js(e.UpscalerMode) + ",");
+        sb.AppendLine(i2 + "\"fg_effective\": " + Js(e.FgEffective) + ",");
+        sb.AppendLine(i2 + "\"preset_id\": " + Js(e.PresetId) + ",");
+        sb.AppendLine(i2 + "\"cache_override\": " + Js(e.CacheOverride) + ",");
+        sb.AppendLine(i2 + "\"avg_fps\": " + Jn(e.AvgFps, "0.00") + ",");
+        sb.AppendLine(i2 + "\"low_1pct_fps\": " + Jn(e.Low1PctFps, "0.00") + ",");
+        sb.AppendLine(i2 + "\"worst_ms\": " + Jn(e.WorstMs, "0.00") + ",");
+        sb.AppendLine(i2 + "\"hitches_50ms\": " + e.Hitches50Ms + ",");
+        sb.AppendLine(i2 + "\"vram_peak_mb\": " + e.VramPeakMb + ",");
+        sb.AppendLine(i2 + "\"ram_peak_mb\": " + e.RamPeakMb + ",");
+        sb.AppendLine(i2 + "\"reflex_stalls_ms\": " + Jn(e.ReflexStallsMs, "0.0") + ",");
+        sb.AppendLine(i2 + "\"stutter\": " + Js(e.Stutter) + ",");
+        if (e.Notes.Count == 0)
+            sb.AppendLine(i2 + "\"notes\": []");
+        else
+        {
+            sb.AppendLine(i2 + "\"notes\": [");
+            for (int k = 0; k < e.Notes.Count; k++)
+                sb.AppendLine(i2 + "  " + Js(e.Notes[k]) + (k + 1 < e.Notes.Count ? "," : ""));
+            sb.AppendLine(i2 + "]");
+        }
+        sb.Append(i1 + "}");
+        return sb.ToString();
+    }
+
+    public static List<Entry> Load()
+    {
+        string path = File.Exists(DbPath) ? DbPath : DevDbPath;
+        return LoadFrom(path);
+    }
+
+    public static List<Entry> LoadStrict(string path)
+    {
+        var list = new List<Entry>();
+        if (string.IsNullOrEmpty(path) || !File.Exists(path)) return list;
+        string raw = File.ReadAllText(path, Encoding.UTF8);
+        var ser = new JavaScriptSerializer();
+        var root = ser.DeserializeObject(raw) as IDictionary<string, object>;
+        if (root == null) throw new InvalidDataException("El archivo benchmarks-db.json no contiene un objeto JSON válido.");
+        object arrObj;
+        if (!root.TryGetValue("entries", out arrObj) || !(arrObj is IEnumerable))
+            throw new InvalidDataException("Falta el arreglo «entries» en benchmarks-db.json.");
+        foreach (object item in (IEnumerable)arrObj)
+        {
+            var d = item as IDictionary<string, object>;
+            if (d == null) continue;
+            Entry e = FromDict(d);
+            List<string> errs;
+            if (ValidateEntry(e, out errs)) list.Add(e);
+        }
+        return list;
+    }
+
+    public static List<Entry> LoadFrom(string path)
+    {
+        try { return LoadStrict(path); }
+        catch { return new List<Entry>(); }
+    }
+
+    public static void SaveAll(List<Entry> entries, bool alsoSyncDev)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine("{");
+        sb.AppendLine("  \"schema_version\": 1,");
+        sb.AppendLine("  \"updated_utc\": " + Js(DateTime.UtcNow.ToString("yyyy-MM-dd")) + ",");
+        sb.AppendLine("  \"entries\": [");
+        for (int i = 0; i < entries.Count; i++)
+            sb.AppendLine(SerializeEntry(entries[i], "    ") + (i + 1 < entries.Count ? "," : ""));
+        sb.AppendLine("  ]");
+        sb.AppendLine("}");
+        byte[] bytes = Utf8NoBom.GetBytes(sb.ToString());
+        Program.AtomicWriteBytes(DbPath, bytes, false);
+        if (alsoSyncDev && !string.IsNullOrEmpty(DevDbPath) && !string.Equals(DevDbPath, DbPath, StringComparison.OrdinalIgnoreCase))
+            Program.AtomicWriteBytes(DevDbPath, bytes, false);
+    }
+
+    static int VramTier(double gb)
+    {
+        if (gb <= 0) return -1;
+        if (gb < 6.0) return 0;      // 4 GB
+        if (gb < 9.5) return 1;      // 6–8 GB
+        if (gb < 11.5) return 2;     // 10 GB
+        if (gb < 15.0) return 3;     // 12 GB
+        return 4;                    // 16 GB+
+    }
+
+    static int RamTier(double gb)
+    {
+        if (gb <= 0) return -1;
+        if (gb < 23.0) return 0;     // <= 16 GB
+        if (gb < 46.0) return 1;     // 24–32 GB
+        return 2;                    // 48 GB+
+    }
+
+    static int ThreadTier(int t)
+    {
+        if (t <= 8) return 0;
+        if (t <= 12) return 1;
+        if (t <= 16) return 2;
+        return 3;
+    }
+
+    public static MatchResult FindBestMatch(PcAnalyzer.Report r)
+    {
+        List<Entry> db = Load();
+        if (db.Count == 0 || r == null) return new MatchResult { DbCount = db.Count };
+
+        string myVendor = DetectGpuVendor(r.GpuName, r.Nvidia);
+        string myFamily = DetectCpuFamily(r.CpuName);
+        int myVramTier = VramTier(r.VramGb);
+        int myRamTier = RamTier(r.RamTotalGb);
+        int myThrTier = ThreadTier(r.CpuThreads);
+
+        MatchResult best = null;
+        foreach (Entry e in db)
+        {
+            double pts = 0;
+
+            // 1. VRAM (30 pts)
+            int eVramTier = VramTier(e.VramGb);
+            if (myVramTier >= 0 && eVramTier >= 0)
+            {
+                if (myVramTier == eVramTier) pts += 30;
+                else if (Math.Abs(r.VramGb - e.VramGb) <= 1.5) pts += 26;
+                else if (Math.Abs(myVramTier - eVramTier) == 1) pts += 12;
+            }
+
+            // 2. CPU (20 pts: 10 hilos/familia + 10 single-thread score)
+            int eThrTier = ThreadTier(e.CpuCores);
+            double cpuPts = myThrTier == eThrTier ? 8 : (Math.Abs(myThrTier - eThrTier) == 1 ? 4 : 0);
+            if (myFamily == e.CpuFamily && myFamily != "other") cpuPts += 2;
+            if (r.CpuSingleScore > 0 && e.CpuSingleScore > 0)
+            {
+                double diff = Math.Abs(r.CpuSingleScore - e.CpuSingleScore) / Math.Max(r.CpuSingleScore, e.CpuSingleScore);
+                cpuPts += 10.0 * Math.Max(0.0, 1.0 - diff);
+            }
+            else if (myThrTier == eThrTier) cpuPts += 6.0;
+            pts += Math.Min(20.0, cpuPts);
+
+            // 3. GPU vendor + arquitectura + modelo (18 pts)
+            bool vendorDiff = myVendor != "other" && e.GpuVendor != "other" && myVendor != e.GpuVendor;
+            if (!vendorDiff)
+            {
+                pts += 8;
+                if (r.GpuArch != "" && e.GpuArch != "" && r.GpuArch.Equals(e.GpuArch, StringComparison.OrdinalIgnoreCase)) pts += 6;
+                if (CleanHwLabel(r.GpuName, 40).Equals(CleanHwLabel(e.GpuLabel, 40), StringComparison.OrdinalIgnoreCase)) pts += 4;
+            }
+
+            // 4. Almacenamiento: caché (9 pts) + juego (5 pts) = 14 pts
+            bool cacheDiff = r.CacheStorage != "unknown" && e.CacheStorage != "unknown" && r.CacheStorage != e.CacheStorage;
+            if (r.CacheStorage != "unknown" && r.CacheStorage == e.CacheStorage) pts += 9;
+            else if (r.CacheStorage == "unknown" || e.CacheStorage == "unknown") pts += 4;
+            if (r.GameStorage != "unknown" && r.GameStorage == e.GameStorage) pts += 5;
+            else if (r.GameStorage == "unknown" || e.GameStorage == "unknown") pts += 2;
+
+            // 5. RAM (10 pts)
+            int eRamTier = RamTier(e.RamGb);
+            if (myRamTier >= 0 && eRamTier >= 0)
+            {
+                if (myRamTier == eRamTier) pts += 10;
+                else if (myRamTier >= 1 && eRamTier >= 1) pts += 8;
+                else pts += 3;
+            }
+
+            // 6. Espacio libre en disco (8 pts)
+            if (r.GameFreeBucket == e.GameFreeBucket) pts += 4;
+            if (r.CacheFreeBucket == e.CacheFreeBucket) pts += 4;
+
+            // Compuertas duras de seguridad
+            if (vendorDiff) pts = Math.Max(0, pts - 15.0);
+            bool vramBlocked = myVramTier >= 0 && eVramTier >= 0 && myVramTier < eVramTier;
+            int score = Math.Max(0, Math.Min(100, (int)Math.Round(pts)));
+            if (vramBlocked && score > 55) score = 55;
+
+            var m = new MatchResult
+            {
+                Entry = e,
+                Score = score,
+                VramGateBlocked = vramBlocked,
+                VendorDiff = vendorDiff,
+                StorageDiff = cacheDiff,
+                DbCount = db.Count,
+            };
+            if (vramBlocked)
+            {
+                m.TierKind = "warn";
+                m.TierLabel = "Compuerta VRAM activa (tope 55 %)";
+                m.CanApply = false;
+                m.DiffLines.Add("COMPUERTA VRAM: tu GPU tiene " + r.VramGb.ToString("0.0") + " GB y esta referencia usó " + e.VramGb.ToString("0.0") + " GB.");
+                m.DiffLines.Add("Se bloquea «Aplicar variante probada» para evitar cierres; usa la recomendación local segura.");
+            }
+            else if (score >= 88)
+            {
+                m.TierKind = "high";
+                m.TierLabel = cacheDiff ? "PC casi idéntico (ajuste " + r.CacheStorage.ToUpperInvariant() + ")" : "PC casi idéntico probado";
+                m.CanApply = true;
+            }
+            else if (score >= 72)
+            {
+                m.TierKind = "mid";
+                m.TierLabel = "PC muy similar";
+                m.CanApply = true;
+            }
+            else if (score >= 55)
+            {
+                m.TierKind = "mid";
+                m.TierLabel = "Referencia orientativa";
+                m.CanApply = false;
+            }
+            else
+            {
+                m.TierKind = "low";
+                m.TierLabel = "Sin referencia cercana aún";
+                m.CanApply = false;
+            }
+
+            if (!vramBlocked)
+            {
+                if (cacheDiff)
+                {
+                    m.DiffLines.Add("Compuerta SSD/HDD: tu caché está en " + r.CacheStorage.ToUpperInvariant()
+                        + " (la referencia usó " + e.CacheStorage.ToUpperInvariant() + "). Se respeta tu disco local: LARP_DSTORAGE_CACHE_GB="
+                        + (r.CacheOnHdd ? "0." : "Auto (16 GB)."));
+                }
+                else if (score >= 88)
+                {
+                    m.DiffLines.Add("Coincidencia muy alta de VRAM (" + r.VramGb.ToString("0.0") + " GB), CPU (" + r.CpuThreads + "T), RAM ("
+                        + Math.Round(r.RamTotalGb) + " GB) y caché en " + r.CacheStorage.ToUpperInvariant() + ".");
+                }
+                if (vendorDiff)
+                    m.DiffLines.Add("Distinta marca de GPU (" + myVendor.ToUpperInvariant() + " vs " + e.GpuVendor.ToUpperInvariant() + "): nunca se copian ajustes DLSS/MFG/Reflex.");
+                if (r.GameFreeBucket == "critical" || r.CacheFreeBucket == "critical")
+                    m.DiffLines.Add("ALERTA ESPACIO (< 15 GB libres): mueve caché/shaders a otro disco para evitar cinemáticas borrosas y texturas plastilina.");
+                if (m.DiffLines.Count == 0)
+                    m.DiffLines.Add("Referencia útil para comparar expectativas; revisa los ajustes recomendados arriba antes de guardar.");
+            }
+
+            if (best == null || IsBetterMatch(m, best)) best = m;
+        }
+        return best ?? new MatchResult { DbCount = db.Count };
+    }
+
+    static bool IsBetterMatch(MatchResult a, MatchResult b)
+    {
+        if (a.Score != b.Score) return a.Score > b.Score;
+        bool aVir = a.Entry.Source == "virage", bVir = b.Entry.Source == "virage";
+        if (aVir != bVir) return aVir;
+        bool aVer = a.Entry.VodkaVersion == "0.9.2", bVer = b.Entry.VodkaVersion == "0.9.2";
+        if (aVer != bVer) return aVer;
+        return a.Entry.RunsCount > b.Entry.RunsCount;
+    }
+
+    public static Entry BuildUserEntry(PcAnalyzer.Report r, string presetId, double fpsF9, double vramF9, string stutter)
+    {
+        string gpuShort = CleanHwLabel(r.GpuName, 36);
+        string cpuShort = CleanHwLabel(r.CpuName, 36);
+        string slug = Regex.Replace((cpuShort + "-" + gpuShort).ToLowerInvariant(), @"[^a-z0-9]+", "-").Trim('-');
+        if (slug.Length > 28) slug = slug.Substring(0, 28).TrimEnd('-');
+        var e = new Entry
+        {
+            Id = "comm-" + (slug == "" ? "pc" : slug) + "-" + Math.Round(r.VramGb) + "g-" + (r.CacheStorage == "hdd" ? "hdd" : "ssd"),
+            VodkaVersion = "0.9.2",
+            Source = "manual_f9",
+            RunsCount = 1,
+            DateUtc = DateTime.UtcNow.ToString("yyyy-MM-dd"),
+            CpuLabel = cpuShort == "" ? "CPU " + r.CpuThreads + "T" : cpuShort,
+            CpuFamily = DetectCpuFamily(r.CpuName),
+            CpuCores = r.CpuThreads,
+            CpuSingleScore = Math.Round(r.CpuSingleScore),
+            GpuVendor = DetectGpuVendor(r.GpuName, r.Nvidia),
+            GpuArch = r.GpuArch,
+            GpuLabel = gpuShort == "" ? "GPU" : gpuShort,
+            VramGb = Math.Round(r.VramGb, 1),
+            RamGb = Math.Max(4, (int)Math.Round(r.RamTotalGb)),
+            GameStorage = r.GameStorage,
+            CacheStorage = r.CacheStorage,
+            GameFreeBucket = r.GameFreeBucket,
+            CacheFreeBucket = r.CacheFreeBucket,
+            Console = r.TargetConsole,
+            OutputRes = (r.ScreenW > 0 && r.ScreenH > 0) ? (r.ScreenW + "x" + r.ScreenH) : "1920x1080",
+            Upscaler = r.RecUpscaler,
+            UpscalerMode = r.RecUpscalerMode,
+            FgEffective = r.RecFrameGen,
+            PresetId = string.IsNullOrEmpty(presetId) ? r.RecPresetId : presetId,
+            CacheOverride = r.CacheOnHdd ? "0" : "",
+            AvgFps = fpsF9 > 0 ? Math.Round(fpsF9, 1) : 0,
+            VramPeakMb = vramF9 > 0 ? (int)Math.Round(vramF9 * 1024.0) : 0,
+            Stutter = string.IsNullOrEmpty(stutter) ? "ninguno" : stutter,
+        };
+        if (e.CacheStorage == "hdd")
+            e.Notes.Add("Caché en HDD con LARP_DSTORAGE_CACHE_GB=0.");
+        return e;
+    }
+
+    public static string BuildSnippet(Entry e)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine("[NOHOPE-BENCH-V1]");
+        sb.AppendLine("CPU: " + e.CpuLabel + " (" + e.CpuCores + "T" + (e.CpuSingleScore > 0 ? " · score " + e.CpuSingleScore.ToString("0", CultureInfo.InvariantCulture) : "") + ")");
+        sb.AppendLine("GPU: " + e.GpuLabel + " " + e.VramGb.ToString("0.0", CultureInfo.InvariantCulture) + " GB (" + (e.GpuArch != "" ? e.GpuArch : e.GpuVendor) + ") | RAM: " + e.RamGb + " GB");
+        sb.AppendLine("Discos: Juego=" + e.GameStorage.ToUpperInvariant() + " (" + e.GameFreeBucket + ") | Caché=" + e.CacheStorage.ToUpperInvariant() + " (" + e.CacheFreeBucket + ")");
+        sb.AppendLine("Perfil: " + e.Console + " · " + e.OutputRes + " · " + e.Upscaler + " " + e.UpscalerMode + " · FG=" + e.FgEffective + " · Preset=" + e.PresetId);
+        string fpsTxt = e.AvgFps > 0 ? e.AvgFps.ToString("0.0", CultureInfo.InvariantCulture) + " FPS reales" : "sin medir";
+        string vramTxt = e.VramPeakMb > 0 ? (e.VramPeakMb / 1024.0).ToString("0.0", CultureInfo.InvariantCulture) + " GB VRAM" : "sin medir";
+        sb.AppendLine("Resultado F9: " + fpsTxt + " · " + vramTxt + " · Tirones=" + e.Stutter);
+        sb.AppendLine("VODKA: " + e.VodkaVersion + " | Fuente: " + e.Source + " | Privacidad: 0 rutas / 0 usuario");
+        sb.Append("[/NOHOPE-BENCH-V1]");
+        return sb.ToString();
+    }
+
+    public static string BuildGitHubIssueUrl(Entry e, string snippet)
+    {
+        string title = "[Benchmark PC] " + e.GpuLabel + " (" + e.VramGb.ToString("0", CultureInfo.InvariantCulture) + " GB) + " + e.CpuLabel;
+        string body = "Ficha anónima generada desde NoHope Main Loader (sin usuario ni rutas):\n\n```text\n" + snippet + "\n```\n";
+        return RepoNewIssueUrl + "?title=" + Uri.EscapeDataString(title) + "&body=" + Uri.EscapeDataString(body);
+    }
+
+    public static bool ParseCuratorText(string raw, out Entry entry, out List<string> checks)
+    {
+        entry = null;
+        checks = new List<string>();
+        string text = (raw ?? "").Trim();
+        if (text == "") { checks.Add("✕ Pega un bloque [NOHOPE-BENCH-V1] o un archivo .json."); return false; }
+
+        bool strippedPath = false;
+        if (ContainsPersonalPath(text))
+        {
+            if (text.StartsWith("{"))
+            {
+                checks.Add("✕ JSON rechazado por contener ruta local o dato personal.");
+                return false;
+            }
+            strippedPath = true;
+        }
+
+        int extraEntries = 0;
+        if (text.StartsWith("{"))
+        {
+            try
+            {
+                var ser = new JavaScriptSerializer();
+                var dict = ser.DeserializeObject(text) as IDictionary<string, object>;
+                if (dict == null) { checks.Add("✕ JSON inválido."); return false; }
+                object arrObj;
+                if (dict.TryGetValue("entries", out arrObj) && arrObj is IEnumerable)
+                {
+                    IDictionary<string, object> first = null;
+                    int cnt = 0;
+                    foreach (object item in (IEnumerable)arrObj)
+                    {
+                        var d = item as IDictionary<string, object>;
+                        if (d != null) { if (first == null) first = d; cnt++; }
+                    }
+                    if (first != null) { dict = first; extraEntries = Math.Max(0, cnt - 1); }
+                }
+                entry = FromDict(dict);
+            }
+            catch (Exception ex) { checks.Add("✕ Error al leer JSON: " + ex.Message); return false; }
+        }
+        else
+        {
+            entry = ParseSnippetLines(text);
+        }
+
+        if (entry == null) { checks.Add("✕ No se pudo reconocer el formato de ficha."); return false; }
+        if (string.IsNullOrEmpty(entry.Id))
+        {
+            string slug = Regex.Replace((entry.CpuLabel + "-" + entry.GpuLabel).ToLowerInvariant(), @"[^a-z0-9]+", "-").Trim('-');
+            if (slug.Length > 28) slug = slug.Substring(0, 28).TrimEnd('-');
+            entry.Id = "comm-" + (slug == "" ? "pc" : slug) + "-" + Math.Round(entry.VramGb) + "g-" + (entry.CacheStorage == "hdd" ? "hdd" : "ssd");
+        }
+        List<string> errs;
+        bool ok = ValidateEntry(entry, out errs);
+        if (!ok)
+        {
+            if (strippedPath) checks.Add("⚠ Se descartó una línea con ruta local antes de validar.");
+            foreach (string err in errs) checks.Add("✕ " + err);
+            return false;
+        }
+        if (strippedPath) checks.Add("⚠ Línea con ruta local descartada automáticamente por privacidad.");
+        if (extraEntries > 0) checks.Add("• Aviso: el archivo traía " + (extraEntries + 1) + " entradas; se validó solo la primera.");
+        checks.Add("✓ Formato válido · 0 rutas locales / 0 datos personales.");
+        checks.Add("✓ Rangos físicos OK (" + entry.CpuCores + "T, " + entry.VramGb.ToString("0.0", CultureInfo.InvariantCulture) + " GB VRAM, " + entry.RamGb + " GB RAM"
+            + (entry.AvgFps > 0 ? ", " + entry.AvgFps.ToString("0.0", CultureInfo.InvariantCulture) + " FPS" : "") + ").");
+        checks.Add("• Fuente: " + entry.Source + " · ID: " + entry.Id);
+        return true;
+    }
+
+    static Entry ParseSnippetLines(string text)
+    {
+        var e = new Entry { DateUtc = DateTime.UtcNow.ToString("yyyy-MM-dd"), Source = "manual_f9", RunsCount = 1, VodkaVersion = "0.9.2" };
+        bool any = false;
+        foreach (string rawLine in text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+        {
+            string line = rawLine.Trim();
+            if (line.StartsWith("[") || ContainsPersonalPath(line)) continue;
+            if (line.StartsWith("CPU:", StringComparison.OrdinalIgnoreCase))
+            {
+                any = true;
+                string body = line.Substring(4).Trim();
+                Match mT = Regex.Match(body, @"(\d+)\s*T\b", RegexOptions.IgnoreCase);
+                if (mT.Success) e.CpuCores = int.Parse(mT.Groups[1].Value, CultureInfo.InvariantCulture);
+                Match mS = Regex.Match(body, @"score\s+(\d+)", RegexOptions.IgnoreCase);
+                if (mS.Success) e.CpuSingleScore = double.Parse(mS.Groups[1].Value, CultureInfo.InvariantCulture);
+                int paren = body.IndexOf('(');
+                e.CpuLabel = CleanHwLabel(paren > 0 ? body.Substring(0, paren) : body, 36);
+                e.CpuFamily = DetectCpuFamily(e.CpuLabel);
+            }
+            else if (line.StartsWith("GPU:", StringComparison.OrdinalIgnoreCase))
+            {
+                any = true;
+                string body = line.Substring(4).Trim();
+                Match mRam = Regex.Match(body, @"RAM:\s*(\d+)\s*GB", RegexOptions.IgnoreCase);
+                if (mRam.Success) e.RamGb = int.Parse(mRam.Groups[1].Value, CultureInfo.InvariantCulture);
+                string gpuPart = body.Split('|')[0].Trim();
+                Match mV = Regex.Match(gpuPart, @"(\d+(?:\.\d+)?)\s*GB", RegexOptions.IgnoreCase);
+                if (mV.Success)
+                {
+                    e.VramGb = double.Parse(mV.Groups[1].Value, CultureInfo.InvariantCulture);
+                    e.GpuLabel = CleanHwLabel(gpuPart.Substring(0, mV.Index), 36);
+                }
+                else e.GpuLabel = CleanHwLabel(gpuPart, 36);
+                e.GpuVendor = DetectGpuVendor(e.GpuLabel, false);
+                e.GpuArch = e.GpuVendor == "nvidia" ? Gpu.Architecture(e.GpuLabel) : "";
+            }
+            else if (line.StartsWith("Discos:", StringComparison.OrdinalIgnoreCase))
+            {
+                Match mG = Regex.Match(line, @"Juego=(SSD|HDD|UNKNOWN)\s*(?:\((critical|tight|healthy)\))?", RegexOptions.IgnoreCase);
+                if (mG.Success)
+                {
+                    e.GameStorage = mG.Groups[1].Value.ToLowerInvariant();
+                    if (mG.Groups[2].Success) e.GameFreeBucket = mG.Groups[2].Value.ToLowerInvariant();
+                }
+                Match mC = Regex.Match(line, @"Cach[eé]=(SSD|HDD|UNKNOWN)\s*(?:\((critical|tight|healthy)\))?", RegexOptions.IgnoreCase);
+                if (mC.Success)
+                {
+                    e.CacheStorage = mC.Groups[1].Value.ToLowerInvariant();
+                    if (mC.Groups[2].Success) e.CacheFreeBucket = mC.Groups[2].Value.ToLowerInvariant();
+                    if (e.CacheStorage == "hdd") e.CacheOverride = "0";
+                }
+            }
+            else if (line.StartsWith("Perfil:", StringComparison.OrdinalIgnoreCase))
+            {
+                Match mP = Regex.Match(line, @"Preset=([a-z0-9_-]+)", RegexOptions.IgnoreCase);
+                if (mP.Success) e.PresetId = mP.Groups[1].Value;
+                Match mR = Regex.Match(line, @"(\d{3,4}x\d{3,4})", RegexOptions.IgnoreCase);
+                if (mR.Success) e.OutputRes = mR.Groups[1].Value;
+                if (line.IndexOf("series-x", StringComparison.OrdinalIgnoreCase) >= 0) e.Console = "series-x";
+                else if (line.IndexOf("ps5-pro", StringComparison.OrdinalIgnoreCase) >= 0) e.Console = Ps5Pro.Id;
+                Match mUp = Regex.Match(line, @"\b(dlss|fsr|xess|default)\s+(dlaa|quality|balanced|performance|ultra_performance|ultra-performance|default)\b", RegexOptions.IgnoreCase);
+                if (mUp.Success)
+                {
+                    e.Upscaler = mUp.Groups[1].Value.ToLowerInvariant();
+                    e.UpscalerMode = mUp.Groups[2].Value.ToLowerInvariant().Replace('-', '_');
+                }
+                Match mFg = Regex.Match(line, @"FG=([a-z0-9]+)", RegexOptions.IgnoreCase);
+                if (mFg.Success) e.FgEffective = mFg.Groups[1].Value.ToLowerInvariant();
+            }
+            else if (line.StartsWith("Resultado F9:", StringComparison.OrdinalIgnoreCase))
+            {
+                Match mF = Regex.Match(line, @"(\d+(?:\.\d+)?)\s*FPS", RegexOptions.IgnoreCase);
+                if (mF.Success) e.AvgFps = double.Parse(mF.Groups[1].Value, CultureInfo.InvariantCulture);
+                Match mV = Regex.Match(line, @"(\d+(?:\.\d+)?)\s*GB\s*VRAM", RegexOptions.IgnoreCase);
+                if (mV.Success) e.VramPeakMb = (int)Math.Round(double.Parse(mV.Groups[1].Value, CultureInfo.InvariantCulture) * 1024.0);
+                Match mSt = Regex.Match(line, @"Tirones=([a-z]+)", RegexOptions.IgnoreCase);
+                if (mSt.Success) e.Stutter = mSt.Groups[1].Value.ToLowerInvariant();
+            }
+            else if (line.StartsWith("VODKA:", StringComparison.OrdinalIgnoreCase))
+            {
+                Match mVer = Regex.Match(line, @"VODKA:\s*([0-9.]+)", RegexOptions.IgnoreCase);
+                if (mVer.Success) e.VodkaVersion = mVer.Groups[1].Value;
+                Match mSrc = Regex.Match(line, @"Fuente:\s*([a-z0-9_]+)", RegexOptions.IgnoreCase);
+                if (mSrc.Success) e.Source = mSrc.Groups[1].Value.ToLowerInvariant();
+            }
+        }
+        return any ? e : null;
+    }
+
+    public static bool ImportVirageFolder(string folder, out Entry entry, out List<string> checks)
+    {
+        entry = null;
+        checks = new List<string>();
+        try
+        {
+            if (string.IsNullOrEmpty(folder) || !Directory.Exists(folder))
+            {
+                checks.Add("✕ Carpeta de corrida VIrage no encontrada.");
+                return false;
+            }
+            string runJson = Directory.GetFiles(folder, "run.json", SearchOption.AllDirectories).FirstOrDefault();
+            if (runJson == null)
+            {
+                checks.Add("✕ No se encontró run.json dentro de esa carpeta de VIrage.");
+                return false;
+            }
+            string runRoot = Path.GetDirectoryName(runJson);
+            var ser = new JavaScriptSerializer();
+            var root = ser.DeserializeObject(File.ReadAllText(runJson, Encoding.UTF8)) as IDictionary<string, object>;
+            if (root == null) { checks.Add("✕ run.json ilegible."); return false; }
+
+            var e = new Entry { Source = "virage", RunsCount = 1, DateUtc = DateTime.UtcNow.ToString("yyyy-MM-dd"), VodkaVersion = "0.9.2", PresetId = "vram-12gb-opt", ReflexStallsMs = -1.0 };
+            var summary = root.ContainsKey("summary") ? root["summary"] as IDictionary<string, object> : null;
+            if (summary != null) e.AvgFps = Math.Round(Num(summary, "fps_mean", 0), 2);
+
+            double maxP999 = 0;
+            if (root.ContainsKey("passes") && root["passes"] is IEnumerable)
+            {
+                double minLow1 = 999;
+                int totalH50 = 0;
+                foreach (object pObj in (IEnumerable)root["passes"])
+                {
+                    var pd = pObj as IDictionary<string, object>;
+                    var ps = pd != null && pd.ContainsKey("summary") ? pd["summary"] as IDictionary<string, object> : null;
+                    if (ps == null) continue;
+                    double l1 = Num(ps, "low_1pct_avg_fps", 0);
+                    if (l1 > 0 && l1 < minLow1) minLow1 = l1;
+                    double p999 = Num(ps, "p99_9_ms", 0);
+                    if (p999 > maxP999) maxP999 = p999;
+                    totalH50 += IntVal(ps, "hitches_50ms", 0);
+                }
+                if (minLow1 < 999) e.Low1PctFps = Math.Round(minLow1, 2);
+                e.Hitches50Ms = totalH50;
+            }
+
+            // Leer todos los run_01.json (pass_01 / pass_02) para CPU/RAM/GPU y picos reales
+            double maxWorstRaw = 0;
+            foreach (string passJson in Directory.GetFiles(runRoot, "run_01.json", SearchOption.AllDirectories))
+            {
+                var pRoot = ser.DeserializeObject(File.ReadAllText(passJson, Encoding.UTF8)) as IDictionary<string, object>;
+                if (pRoot == null) continue;
+                var sys = pRoot.ContainsKey("system") ? pRoot["system"] as IDictionary<string, object> : null;
+                if (sys != null && e.CpuLabel == "")
+                {
+                    e.CpuLabel = CleanHwLabel(Str(sys, "cpu"), 36);
+                    e.CpuFamily = DetectCpuFamily(e.CpuLabel);
+                    e.CpuCores = IntVal(sys, "logical_cores", 0);
+                    double ramMb = Num(sys, "ram_mb", 0);
+                    if (ramMb > 0) e.RamGb = (int)Math.Round(ramMb / 1024.0);
+                    if (sys.ContainsKey("gpus") && sys["gpus"] is IEnumerable)
+                    {
+                        foreach (object gObj in (IEnumerable)sys["gpus"])
+                        {
+                            var gd = gObj as IDictionary<string, object>;
+                            if (gd == null) continue;
+                            string gn = Str(gd, "name");
+                            double vmb = Num(gd, "dedicated_vram_mb", Num(gd, "vram_mb", 0));
+                            if (vmb / 1024.0 > e.VramGb)
+                            {
+                                e.VramGb = Math.Round(vmb / 1024.0, 1);
+                                e.GpuLabel = CleanHwLabel(gn, 36);
+                                e.GpuVendor = DetectGpuVendor(gn, false);
+                                e.GpuArch = e.GpuVendor == "nvidia" ? Gpu.Architecture(gn) : "";
+                            }
+                        }
+                    }
+                }
+                double ramPeak = Num(pRoot, "process_ram_peak_mb", 0);
+                if (ramPeak > e.RamPeakMb) e.RamPeakMb = (int)Math.Round(ramPeak);
+                double worst = Num(pRoot, "worst_ms", 0);
+                if (worst > maxWorstRaw) maxWorstRaw = worst;
+                double vp = Num(pRoot, "vram_peak_mb", 0);
+                if (vp > e.VramPeakMb) e.VramPeakMb = (int)Math.Round(vp);
+            }
+            e.WorstMs = Math.Round(maxWorstRaw > 0 ? maxWorstRaw : maxP999, 2);
+
+            // Leer vram-observed.json
+            string vramJson = Directory.GetFiles(runRoot, "vram-observed.json", SearchOption.AllDirectories).FirstOrDefault();
+            if (vramJson != null)
+            {
+                var vr = ser.DeserializeObject(File.ReadAllText(vramJson, Encoding.UTF8)) as IDictionary<string, object>;
+                if (vr != null)
+                {
+                    e.VramPeakMb = IntVal(vr, "peakUsedMb", e.VramPeakMb);
+                    string con = Str(vr, "console"); if (con != "") e.Console = con;
+                    string res = Str(vr, "resolution"); if (res != "") e.OutputRes = res;
+                    string up = Str(vr, "upscaler"); if (up != "") e.Upscaler = up;
+                    string um = Str(vr, "upscalerMode"); if (um != "") e.UpscalerMode = um;
+                    if (e.GpuLabel == "")
+                    {
+                        string gn = Str(vr, "gpu");
+                        e.GpuLabel = CleanHwLabel(gn, 36);
+                        e.GpuVendor = DetectGpuVendor(gn, false);
+                        e.GpuArch = e.GpuVendor == "nvidia" ? Gpu.Architecture(gn) : "";
+                    }
+                }
+            }
+
+            // Leer victory.log para fg_effective real (máximo presented_each=N en partida) y bcpack_cap_gb
+            string vlog = Directory.GetFiles(runRoot, "victory.log", SearchOption.AllDirectories).FirstOrDefault();
+            if (vlog != null)
+            {
+                string logTxt = File.ReadAllText(vlog, Encoding.UTF8);
+                int maxPresented = 0;
+                foreach (Match mFg in Regex.Matches(logTxt, @"presented_each=(\d+)"))
+                {
+                    int val;
+                    if (int.TryParse(mFg.Groups[1].Value, out val) && val > maxPresented) maxPresented = val;
+                }
+                if (maxPresented >= 2) e.FgEffective = maxPresented + "x";
+                Match mBc = Regex.Match(logTxt, @"bcpack_cap_gb=(\d+)");
+                if (mBc.Success)
+                {
+                    bool zero = mBc.Groups[1].Value == "0";
+                    e.CacheOverride = zero ? "0" : "";
+                    e.CacheStorage = zero ? "hdd" : "ssd";
+                }
+                e.GameStorage = "ssd";
+                if (e.VramGb > 0 && e.VramGb < 11.5) e.PresetId = e.VramGb < 8.5 ? "vram-save" : "cpu-disk-opt";
+                checks.Add("✓ victory.log leído: fg_effective=" + e.FgEffective + ", bcpack_cap_gb=" + (e.CacheOverride == "0" ? "0" : "Auto"));
+                checks.Add("• Nota: game_storage/cache_storage estimados desde bcpack_cap_gb; puedes ajustarlos en el JSON antes de guardar.");
+            }
+
+            if (e.CpuLabel == "") e.CpuLabel = CleanHwLabel(PcAnalyzer.ReadCpuNamePublic(), 36);
+            if (e.CpuCores <= 0) e.CpuCores = Environment.ProcessorCount;
+            if (e.RamGb <= 0) e.RamGb = (int)Math.Round(PcAnalyzer.ReadRamTotalGb());
+            string slug = Regex.Replace((e.CpuLabel + "-" + e.GpuLabel).ToLowerInvariant(), @"[^a-z0-9]+", "-").Trim('-');
+            if (slug.Length > 28) slug = slug.Substring(0, 28).TrimEnd('-');
+            e.Id = "virage-" + (slug == "" ? "pc" : slug) + "-" + Math.Round(e.VramGb) + "g-" + (e.CacheStorage == "hdd" ? "hdd" : "ssd");
+            e.Notes.Add("Importada de corrida verificada de VIrage (sin rutas locales ni usuario).");
+
+            List<string> errs;
+            if (!ValidateEntry(e, out errs))
+            {
+                foreach (string err in errs) checks.Add("✕ " + err);
+                return false;
+            }
+            entry = e;
+            checks.Add("✓ Corrida VIrage validada: " + e.AvgFps.ToString("0.00", CultureInfo.InvariantCulture) + " FPS · VRAM pico " + e.VramPeakMb + " MiB.");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            checks.Add("✕ Error al importar corrida VIrage: " + ex.Message);
+            return false;
+        }
+    }
+}
+
+// Panel visual Menú GTA VI para Test de PC: Hardware detectado | Recomendación calculada + Referencia de PCs probados.
+class BenchCardsView : Control
+{
+    public PcAnalyzer.Report Report;
+
+    public BenchCardsView()
+    {
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        BackColor = Look.Bg;
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        Graphics g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+        using (var bg = new SolidBrush(Look.Bg)) g.FillRectangle(bg, ClientRectangle);
+
+        int gap = Look.S(12);
+        int topH = Look.S(142);
+        int halfW = (Width - gap) / 2;
+
+        // 1. Tarjeta izquierda: HARDWARE DETECTADO EN ESTE PC
+        var leftRect = new RectangleF(0, 0, halfW, topH);
+        Look.Box(g, leftRect, Look.S(10), Look.Raised, Look.Border, 1);
+        PaintHeader(g, "HARDWARE DETECTADO EN ESTE PC", leftRect);
+
+        // 2. Tarjeta derecha: RECOMENDACIÓN CALCULADA
+        var rightRect = new RectangleF(halfW + gap, 0, Width - halfW - gap, topH);
+        Look.Box(g, rightRect, Look.S(10), Look.Raised, Look.Border, 1);
+        PaintHeader(g, "RECOMENDACIÓN CALCULADA", rightRect);
+
+        if (Report == null)
+        {
+            using (var mf = Look.Letter(12f, FontStyle.Regular, "Segoe UI"))
+            {
+                Look.Line(g, "Pulsa «Iniciar test de PC» para medir tu CPU, GPU, RAM y discos.", mf, Look.Muted, new Rectangle((int)leftRect.X + Look.S(14), (int)leftRect.Y + Look.S(38), (int)leftRect.Width - Look.S(28), Look.S(40)));
+                Look.Line(g, "Aquí verás tu preset óptimo según la consola objetivo elegida arriba.", mf, Look.Muted, new Rectangle((int)rightRect.X + Look.S(14), (int)rightRect.Y + Look.S(38), (int)rightRect.Width - Look.S(28), Look.S(40)));
+            }
+        }
+        else
+        {
+            using (var mono = Look.Letter(11.5f, FontStyle.Regular, "Consolas", "Segoe UI"))
+            using (var monoBold = Look.Letter(11.5f, FontStyle.Bold, "Consolas", "Segoe UI"))
+            {
+                int pad = Look.S(14), rowH = Look.S(20), y = Look.S(36);
+                string cpuLine = BenchDb.CleanHwLabel(Report.CpuName, 28) + " (" + Report.CpuThreads + "T · " + Report.CpuSingleScore.ToString("0") + " it/s)";
+                string gpuLine = BenchDb.CleanHwLabel(Report.GpuName, 26) + " (" + Report.VramGb.ToString("0.0") + " GB" + (Report.GpuArch != "" ? " · " + Report.GpuArch : "") + ")";
+                string ramLine = Report.RamTotalGb.ToString("0.0") + " GB (" + Report.RamAvailGb.ToString("0.0") + " GB disp.) · " + Report.ScreenW + "×" + Report.ScreenH + " @" + Report.ScreenHz + "Hz";
+                string gameDiskShort = Report.GameStorage == "hdd" ? "HDD" : (Report.DiskReadMbSec >= 900 ? "SSD NVMe" : (Report.GameStorage == "ssd" ? "SSD" : Report.DiskTier));
+                string cacheDiskShort = Report.CacheStorage == "hdd" ? "HDD" : (Report.CacheStorage == "ssd" ? "SSD" : gameDiskShort);
+                string gameLine = gameDiskShort + " [" + Report.GameDriveLabel + (Report.GameFreeGb > 0 ? " · " + Report.GameFreeGb.ToString("0") + " GB · " + PcAnalyzer.FreeBucketLabel(Report.GameFreeBucket) : "") + "]";
+                string cacheLine = cacheDiskShort + " [" + Report.CacheDriveLabel + (Report.CacheFreeGb > 0 ? " · " + Report.CacheFreeGb.ToString("0") + " GB · " + PcAnalyzer.FreeBucketLabel(Report.CacheFreeBucket) : "") + "]";
+
+                DrawKv(g, mono, monoBold, leftRect, pad, y + rowH * 0, "CPU:   ", cpuLine, Look.Ink);
+                DrawKv(g, mono, monoBold, leftRect, pad, y + rowH * 1, "GPU:   ", gpuLine, Look.Ink);
+                DrawKv(g, mono, monoBold, leftRect, pad, y + rowH * 2, "RAM:   ", ramLine, Look.Ink);
+                DrawKv(g, mono, monoBold, leftRect, pad, y + rowH * 3, "Juego: ", gameLine, Report.GameFreeBucket == "critical" ? Look.Warn : Look.Ink);
+                DrawKv(g, mono, monoBold, leftRect, pad, y + rowH * 4, "Caché: ", cacheLine, Report.CacheFreeBucket == "critical" ? Look.Warn : Look.Ink);
+
+                string bcLine = Report.RecDstorageCacheGb == "0" ? "LARP_DSTORAGE_CACHE_GB=0 (anti-tirones HDD)"
+                    : Report.RecPresetId == "vram-12gb-opt" ? "LARP_DSTORAGE_CACHE_GB=Auto (16 GB SSD)" : "Según preset";
+                string fgLine = Report.RecUpscaler.ToUpperInvariant() + " " + Preset.ModeName(Report.RecUpscalerMode)
+                    + " · FG " + Report.RecFrameGen + " · Reflex " + Report.RecReflex;
+                string extraLine = "Texturas: " + Report.RecTextureDetail + " · Tope " + Report.RecFrameRate + " FPS · Audio " + (Report.RecSteadierSound == "1" ? "estable" : "base");
+
+                DrawKv(g, mono, monoBold, rightRect, pad, y + rowH * 0, "Consola: ", PcAnalyzer.ConsoleLabel(Report.RecConsole), Look.Ink);
+                DrawKv(g, mono, monoBold, rightRect, pad, y + rowH * 1, "Preset:  ", Report.RecPresetLabel, Look.HeaderInk);
+                DrawKv(g, mono, monoBold, rightRect, pad, y + rowH * 2, "Disco:   ", bcLine, Look.Ink);
+                DrawKv(g, mono, monoBold, rightRect, pad, y + rowH * 3, "Imagen:  ", fgLine, Look.Ink);
+                DrawKv(g, mono, monoBold, rightRect, pad, y + rowH * 4, "Extras:  ", extraLine, Look.Muted);
+            }
+        }
+
+        // 3. Tarjeta inferior: REFERENCIA DE PCS PROBADOS
+        int botY = topH + gap;
+        int botH = Height - botY - Look.S(2);
+        var botRect = new RectangleF(0, botY, Width, botH);
+        Look.Box(g, botRect, Look.S(10), Look.Raised, Look.Border, 1);
+
+        BenchDb.MatchResult m = Report != null ? Report.BestMatch : null;
+        Color accent = m == null || m.Entry == null ? Look.Faint
+            : m.TierKind == "high" ? Look.Ok
+            : m.TierKind == "warn" ? Look.Danger
+            : Look.HeaderInk;
+
+        // Barra izquierda de estado
+        using (var stripe = new SolidBrush(accent))
+            g.FillRectangle(stripe, botRect.X + 1, botRect.Y + Look.S(10), Look.S(4), botRect.Height - Look.S(20));
+
+        int bx = (int)botRect.X + Look.S(16), by = (int)botRect.Y + Look.S(12), bw = (int)botRect.Width - Look.S(32);
+        using (var hdr = Look.Letter(11.5f, FontStyle.Bold, "Bahnschrift SemiBold", "Segoe UI Semibold"))
+        using (var sub = Look.Letter(12.5f, FontStyle.Bold, "Segoe UI Semibold", "Segoe UI"))
+        using (var pctF = Look.Letter(20f, FontStyle.Bold, "Bahnschrift SemiBold", "Segoe UI"))
+        using (var tiny = Look.Letter(10.5f, FontStyle.Regular, "Segoe UI"))
+        using (var metricVal = Look.Letter(13f, FontStyle.Bold, "Bahnschrift SemiBold", "Segoe UI"))
+        {
+            Look.Line(g, "REFERENCIA DE PCS PROBADOS", hdr, Look.HeaderInk, new Rectangle(bx, by, Look.S(205), Look.S(20)));
+
+            if (m == null || m.Entry == null)
+            {
+                int dbCnt = BenchDb.Count();
+                Look.Line(g, "Catálogo local listo (" + dbCnt + " PCs verificados · 100 % offline). Ejecuta el test para comparar tu hardware.", sub, Look.Muted, new Rectangle(bx, by + Look.S(28), bw, Look.S(26)));
+                return;
+            }
+
+            // Píldora de nivel y origen
+            int pillX = bx + Look.S(204);
+            pillX = DrawPill(g, tiny, m.TierLabel, pillX, by + Look.S(1), accent) + Look.S(8);
+            string srcTxt = (m.Entry.Source == "virage" ? "VIrage verificado" : "Reporte F9") + " · n=" + m.Entry.RunsCount + " · VODKA " + m.Entry.VodkaVersion;
+            DrawPill(g, tiny, srcTxt, pillX, by + Look.S(1), Look.Muted);
+
+            // Porcentaje grande a la derecha
+            using (var rightFmt = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Near })
+            using (var pBr = new SolidBrush(accent))
+            using (var fBr = new SolidBrush(Look.Faint))
+            {
+                g.DrawString(m.Score + "%", pctF, pBr, new RectangleF(bx, by - Look.S(4), bw, Look.S(28)), rightFmt);
+                g.DrawString("similitud", tiny, fBr, new RectangleF(bx, by + Look.S(22), bw, Look.S(16)), rightFmt);
+            }
+
+            // Título de referencia
+            string refTitle = "Referencia: " + m.Entry.CpuLabel + " + " + m.Entry.GpuLabel + " " + m.Entry.VramGb.ToString("0") + " GB (caché " + m.Entry.CacheStorage.ToUpperInvariant() + ")";
+            Look.Line(g, refTitle, sub, Look.Ink, new Rectangle(bx, by + Look.S(22), bw - Look.S(80), Look.S(22)));
+
+            // Barra de similitud con degradado sunset
+            int barY = by + Look.S(48), barH = Look.S(8);
+            Look.Box(g, new RectangleF(bx, barY, bw, barH), Look.S(4), Look.Surface, Look.Border, 1);
+            int fillW = (int)(bw * Math.Max(0, Math.Min(100, m.Score)) / 100.0);
+            if (fillW > Look.S(6))
+            {
+                using (GraphicsPath bp = Look.Round(new RectangleF(bx, barY, fillW, barH), Look.S(4)))
+                using (var br = m.TierKind == "high"
+                    ? (Brush)new LinearGradientBrush(new Rectangle(bx, barY, Math.Max(10, bw), barH), Look.GradA, Look.GradB, 0f)
+                    : new SolidBrush(accent))
+                    g.FillPath(br, bp);
+            }
+
+            // 4 tarjetas de métricas reales
+            int mY = barY + Look.S(16), mH = Look.S(58), mGap = Look.S(8);
+            int mW = (bw - mGap * 3) / 4;
+            string[,] tiles =
+            {
+                { "FPS reales", m.Entry.AvgFps > 0 ? m.Entry.AvgFps.ToString("0.0") + " FPS" : "N/D", m.Entry.FgEffective != "off" ? "FG efectivo: " + m.Entry.FgEffective : m.Entry.OutputRes },
+                { "1% low / Peor", m.Entry.Low1PctFps > 0 ? m.Entry.Low1PctFps.ToString("0.0") + " FPS" : "N/D", m.Entry.WorstMs > 0 ? "Peor: " + m.Entry.WorstMs.ToString("0.0") + " ms · h50=" + m.Entry.Hitches50Ms : "Tirones: " + m.Entry.Stutter },
+                { "VRAM pico", m.Entry.VramPeakMb > 0 ? (m.Entry.VramPeakMb / 1024.0).ToString("0.00") + " GB" : "N/D", m.Entry.RamPeakMb > 0 ? "RAM pico: " + (m.Entry.RamPeakMb / 1024.0).ToString("0.1") + " GB" : "RAM ref: " + m.Entry.RamGb + " GB" },
+                { "Reflex / Estado", m.Entry.Source == "virage" ? (m.Entry.ReflexStallsMs >= 0 ? m.Entry.ReflexStallsMs.ToString("0.0") + " ms" : "N/D") : m.Entry.Stutter, m.CanApply ? "Apto para aplicar" : "Solo referencia" },
+            };
+            for (int i = 0; i < 4; i++)
+            {
+                int tx = bx + i * (mW + mGap);
+                Look.Box(g, new RectangleF(tx, mY, mW, mH), Look.S(7), Look.Surface, Look.Border, 1);
+                Look.Line(g, tiles[i, 0], tiny, Look.Faint, new Rectangle(tx + Look.S(8), mY + Look.S(6), mW - Look.S(16), Look.S(15)));
+                Look.Line(g, tiles[i, 1], metricVal, Look.Ink, new Rectangle(tx + Look.S(8), mY + Look.S(21), mW - Look.S(16), Look.S(19)));
+                Look.Line(g, tiles[i, 2], tiny, Look.Muted, new Rectangle(tx + Look.S(8), mY + Look.S(40), mW - Look.S(16), Look.S(15)));
+            }
+
+            // Caja de compuertas / diferencias
+            int dY = mY + mH + Look.S(10), dH = Look.S(42);
+            Color boxBg = m.TierKind == "warn" ? Color.FromArgb(46, 22, 28)
+                : m.StorageDiff ? Color.FromArgb(26, 24, 42)
+                : Color.FromArgb(18, 36, 26);
+            Color boxBorder = m.TierKind == "warn" ? Look.Danger : m.StorageDiff ? Look.HeaderInk : Look.Ok;
+            Look.Box(g, new RectangleF(bx, dY, bw, dH), Look.S(7), boxBg, boxBorder, 1);
+            string diff1 = m.DiffLines.Count > 0 ? m.DiffLines[0] : "";
+            string diff2 = m.DiffLines.Count > 1 ? m.DiffLines[1] : (m.Entry.Notes.Count > 0 ? "• " + m.Entry.Notes[0] : "");
+            Look.Line(g, diff1, tiny, Look.Ink, new Rectangle(bx + Look.S(10), dY + Look.S(5), bw - Look.S(20), Look.S(16)));
+            if (diff2 != "")
+                Look.Line(g, diff2, tiny, Look.Muted, new Rectangle(bx + Look.S(10), dY + Look.S(22), bw - Look.S(20), Look.S(16)));
+
+            // Nota de campo adicional abajo
+            int nY = dY + dH + Look.S(5);
+            if (nY + Look.S(16) <= botRect.Bottom && m.Entry.Notes.Count > 0)
+            {
+                string extraNote = m.DiffLines.Count > 1 ? "• " + m.Entry.Notes[0] : (m.Entry.Notes.Count > 1 ? "• " + m.Entry.Notes[1] : "");
+                if (extraNote != "")
+                    Look.Line(g, extraNote, tiny, Look.Muted, new Rectangle(bx, nY, bw, Look.S(16)));
+            }
+        }
+    }
+
+    static void PaintHeader(Graphics g, string text, RectangleF card)
+    {
+        using (var f = Look.Letter(11.5f, FontStyle.Bold, "Bahnschrift SemiBold", "Segoe UI Semibold"))
+            Look.Line(g, text, f, Look.HeaderInk, new Rectangle((int)card.X + Look.S(14), (int)card.Y + Look.S(11), (int)card.Width - Look.S(28), Look.S(20)));
+    }
+
+    static void DrawKv(Graphics g, Font f, Font fb, RectangleF card, int pad, int y, string k, string v, Color valColor)
+    {
+        int kw = Look.S(66);
+        Look.Line(g, k, fb, Look.Faint, new Rectangle((int)card.X + pad, (int)card.Y + y, kw, Look.S(18)));
+        Look.Line(g, v, f, valColor, new Rectangle((int)card.X + pad + kw, (int)card.Y + y, (int)card.Width - pad * 2 - kw, Look.S(18)));
+    }
+
+    static int DrawPill(Graphics g, Font f, string text, int x, int y, Color color)
+    {
+        int w = TextRenderer.MeasureText(text, f).Width + Look.S(14);
+        int h = Look.S(18);
+        Look.Box(g, new RectangleF(x, y, w, h), Look.S(9), Color.FromArgb(30, color), color, 1);
+        using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+        using (var br = new SolidBrush(color))
+            g.DrawString(text, f, br, new RectangleF(x, y, w, h), sf);
+        return x + w;
+    }
+}
+
 class PcTestForm : Form
 {
     public PcAnalyzer.Report Applied;
-    readonly string gameDir, cacheDir;
+    public bool ApplyMatchedVariant;
+    readonly string gameDir, cacheDir, currentPresetId;
     readonly List<Gpu.Adapter> gpus;
     readonly Panel progTrack;
-    readonly Label statusLbl, summaryLbl;
+    readonly Label statusLbl, dbLbl;
+    readonly BenchCardsView cardsView;
     readonly TextBox detailsBox;
-    readonly LeoButton runBtn, applyBtn, closeBtn;
+    readonly LeoButton runBtn, applyBtn, applyRefBtn, shareBtn, closeBtn;
     readonly Dictionary<string, LeoButton> consoleBtns = new Dictionary<string, LeoButton>();
     string selectedConsole;
-    PcAnalyzer.Report lastReport;
+    public PcAnalyzer.Report LastReport;
     int progressPct;
     bool running;
     volatile bool cancelled;
 
-    public PcTestForm(string gameDir, string cacheDir, List<Gpu.Adapter> gpus, string initialConsole)
+    public PcTestForm(string gameDir, string cacheDir, List<Gpu.Adapter> gpus, string initialConsole, string currentPresetId)
     {
         this.gameDir = gameDir;
         this.cacheDir = cacheDir;
         this.gpus = gpus;
+        this.currentPresetId = currentPresetId ?? "";
         selectedConsole = initialConsole == Ps5Pro.Id ? Ps5Pro.Id : initialConsole == "series-x" ? "series-x" : "series-s";
 
         Text = "NoHope — Test de PC (BETA)";
@@ -4248,99 +5403,104 @@ class PcTestForm : Form
         StartPosition = FormStartPosition.CenterParent;
         AutoScaleMode = AutoScaleMode.None;
         Rectangle area = Screen.FromPoint(Cursor.Position).WorkingArea;
-        int wantW = Look.S(660), wantH = Look.S(556);
-        ClientSize = new Size(Math.Min(wantW, Math.Max(Look.S(480), area.Width - Look.S(40))), Math.Min(wantH, Math.Max(Look.S(400), area.Height - Look.S(60))));
+        int wantW = Look.S(860), wantH = Look.S(700);
+        ClientSize = new Size(Math.Min(wantW, Math.Max(Look.S(520), area.Width - Look.S(36))), Math.Min(wantH, Math.Max(Look.S(440), area.Height - Look.S(56))));
         if (ClientSize.Width < wantW || ClientSize.Height < wantH) { AutoScroll = true; AutoScrollMinSize = new Size(wantW, wantH); Look.DarkScroll(this); }
 
+        int pad = Look.S(20), innerW = Look.S(820);
         var title = new Label
         {
             Text = "Test de PC  [BETA]", Font = Look.Title, ForeColor = Look.HeaderInk,
-            Bounds = new Rectangle(Look.S(24), Look.S(14), Look.S(460), Look.S(36)), UseMnemonic = false,
+            Bounds = new Rectangle(pad, Look.S(10), Look.S(360), Look.S(34)), UseMnemonic = false,
         };
-        const string subText = "Elige en qué perfil de consola quieres jugar y analizaremos tu PC (~2 s, 100 % offline) para recomendar los mejores ajustes.";
-        int subH = Math.Max(Look.S(42), Look.Height(subText, Look.Body, Look.S(612)) + Look.S(4));
-        var subtitle = new Label
+        dbLbl = new Label
         {
-            Text = subText, Font = Look.Body, ForeColor = Look.Muted,
-            Bounds = new Rectangle(Look.S(24), Look.S(52), Look.S(612), subH), UseMnemonic = false,
+            Text = "Catálogo local: " + BenchDb.Count() + " PCs probados · 100 % offline",
+            Font = Look.Small, ForeColor = Look.Muted, TextAlign = ContentAlignment.MiddleRight,
+            Bounds = new Rectangle(pad + Look.S(380), Look.S(16), innerW - Look.S(380), Look.S(22)), UseMnemonic = false,
         };
 
-        int y = subtitle.Bottom + Look.S(6);
-        var stepLbl = new Label
-        {
-            Text = "1. Perfil de consola objetivo:", Font = Look.OptFont, ForeColor = Look.HeaderInk,
-            Bounds = new Rectangle(Look.S(24), y, Look.S(260), Look.S(22)), UseMnemonic = false,
-        };
-        y += Look.S(26);
-        LeoButton bS = MakeConsoleBtn("series-s", "Series S  (más FPS)", Look.S(24), y, Look.S(196));
-        LeoButton bX = MakeConsoleBtn("series-x", "Series X  (más detalle)", Look.S(230), y, Look.S(200));
-        LeoButton bPro = MakeConsoleBtn(Ps5Pro.Id, "PS5 Pro  (máx. calidad)", Look.S(440), y, Look.S(196));
+        int y = Look.S(48);
+        LeoButton bS = MakeConsoleBtn("series-s", "Series S  (más FPS)", pad, y, Look.S(264));
+        LeoButton bX = MakeConsoleBtn("series-x", "Series X  (más detalle)", pad + Look.S(278), y, Look.S(264));
+        LeoButton bPro = MakeConsoleBtn(Ps5Pro.Id, "PS5 Pro  (máx. calidad)", pad + Look.S(556), y, Look.S(264));
 
-        y += Look.S(42);
+        y += Look.S(40);
         statusLbl = new Label
         {
             Text = "Listo para analizar tu PC con el perfil «" + PcAnalyzer.ConsoleLabel(selectedConsole) + "». Pulsa «Iniciar test de PC».",
             Font = Look.OptFont, ForeColor = Look.Ink,
-            Bounds = new Rectangle(Look.S(24), y, Look.S(612), Look.S(24)), UseMnemonic = false,
+            Bounds = new Rectangle(pad, y, innerW, Look.S(22)), UseMnemonic = false,
         };
-        y += Look.S(28);
-        progTrack = new Panel { Bounds = new Rectangle(Look.S(24), y, Look.S(612), Look.S(10)), BackColor = Look.Bg };
+        y += Look.S(26);
+        progTrack = new Panel { Bounds = new Rectangle(pad, y, innerW, Look.S(8)), BackColor = Look.Bg };
         progTrack.Paint += (s, e) =>
         {
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            Look.Box(e.Graphics, new RectangleF(0, 0, progTrack.Width, progTrack.Height), Look.S(5), Look.Surface, Look.Border, 1);
+            Look.Box(e.Graphics, new RectangleF(0, 0, progTrack.Width, progTrack.Height), Look.S(4), Look.Surface, Look.Border, 1);
             int w = (int)(progTrack.Width * Math.Max(0, Math.Min(100, progressPct)) / 100.0);
             if (w > 4)
             {
-                using (GraphicsPath path = Look.Round(new RectangleF(0, 0, w, progTrack.Height), Look.S(5)))
+                using (GraphicsPath path = Look.Round(new RectangleF(0, 0, w, progTrack.Height), Look.S(4)))
                 using (var brush = new LinearGradientBrush(new Rectangle(0, 0, Math.Max(10, progTrack.Width), progTrack.Height), Look.GradA, Look.GradB, 0f))
                     e.Graphics.FillPath(brush, path);
             }
         };
 
-        y += Look.S(18);
-        summaryLbl = new Label
+        y += Look.S(16);
+        cardsView = new BenchCardsView { Bounds = new Rectangle(pad, y, innerW, Look.S(382)) };
+
+        y = cardsView.Bottom + Look.S(8);
+        var diagLbl = new Label
         {
-            Text = "", Font = Look.OptFont, ForeColor = Look.Ok,
-            Bounds = new Rectangle(Look.S(24), y, Look.S(612), Look.S(26)), UseMnemonic = false,
+            Text = "DATOS TOMADOS Y DIAGNÓSTICO DETALLADO", Font = Look.Small, ForeColor = Look.HeaderInk,
+            Bounds = new Rectangle(pad, y, Look.S(420), Look.S(16)), UseMnemonic = false,
         };
-        y += Look.S(30);
+        y += Look.S(18);
         detailsBox = new TextBox
         {
             Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, BorderStyle = BorderStyle.None,
-            BackColor = Look.Raised, ForeColor = Look.Ink, Font = Look.Letter(12.5f, FontStyle.Regular, "Consolas", "Segoe UI"),
-            Bounds = new Rectangle(Look.S(24), y, Look.S(612), Look.S(236)),
-            Text = "Selecciona arriba tu perfil de consola objetivo (Series S, Series X o PS5 Pro) y pulsa «Iniciar test de PC».\r\n\r\n"
-                 + "Una vez completado el análisis podrás cambiar de consola arriba para comparar al instante\r\n"
-                 + "qué ajustes recomienda NoHope en tu equipo para cada una.",
+            BackColor = Look.Raised, ForeColor = Look.Muted, Font = Look.Letter(11f, FontStyle.Regular, "Consolas", "Segoe UI"),
+            Bounds = new Rectangle(pad, y, innerW, Look.S(94)),
+            Text = "Selecciona arriba tu consola objetivo (Series S, Series X o PS5 Pro) y pulsa «Iniciar test de PC» (~2 s, 100 % offline).\r\n"
+                 + "Al finalizar podrás cambiar de consola para comparar al instante, revisar las referencias locales de PCs similares y exportar tu ficha anónima si lo deseas.",
         };
         Look.DarkScroll(detailsBox);
 
-        int btnY = detailsBox.Bottom + Look.S(14);
-        runBtn = new LeoButton { Text = "Iniciar test de PC", Main = true, Bounds = new Rectangle(Look.S(24), btnY, Look.S(190), Look.S(36)) };
-        applyBtn = new LeoButton { Text = "Aplicar recomendación", Main = false, Enabled = false, Bounds = new Rectangle(Look.S(226), btnY, Look.S(220), Look.S(36)) };
-        closeBtn = new LeoButton { Text = "Cerrar", Bounds = new Rectangle(Look.S(536), btnY + Look.S(2), Look.S(100), Look.S(32)) };
+        int btnY = detailsBox.Bottom + Look.S(12);
+        runBtn = new LeoButton { Text = "Iniciar test de PC", Main = true, Bounds = new Rectangle(pad, btnY, Look.S(154), Look.S(34)) };
+        applyBtn = new LeoButton { Text = "Aplicar recomendación", Enabled = false, Bounds = new Rectangle(pad + Look.S(164), btnY, Look.S(182), Look.S(34)) };
+        applyRefBtn = new LeoButton { Text = "Aplicar variante probada", Enabled = false, Bounds = new Rectangle(pad + Look.S(356), btnY, Look.S(190), Look.S(34)) };
+        shareBtn = new LeoButton { Text = "Aportar mi ficha…", Bounds = new Rectangle(pad + Look.S(556), btnY, Look.S(156), Look.S(34)) };
+        closeBtn = new LeoButton { Text = "Cerrar", Bounds = new Rectangle(pad + innerW - Look.S(96), btnY, Look.S(96), Look.S(34)) };
+
         runBtn.Click += delegate { if (!running) StartAnalysis(); };
-        applyBtn.Click += delegate { if (lastReport != null) { Applied = lastReport; DialogResult = DialogResult.OK; Close(); } };
+        applyBtn.Click += delegate { if (LastReport != null) { Applied = LastReport; ApplyMatchedVariant = false; DialogResult = DialogResult.OK; Close(); } };
+        applyRefBtn.Click += delegate { if (LastReport != null && LastReport.BestMatch != null && LastReport.BestMatch.CanApply) { Applied = LastReport; ApplyMatchedVariant = true; DialogResult = DialogResult.OK; Close(); } };
+        shareBtn.Click += delegate
+        {
+            PcAnalyzer.Report snap = LastReport ?? PcAnalyzer.QuickSnapshot(gameDir, cacheDir, gpus, selectedConsole);
+            using (var sf = new ShareBenchForm(snap, currentPresetId)) sf.ShowDialog(this);
+        };
         closeBtn.Click += delegate { Close(); };
 
-        Controls.AddRange(new Control[] { title, subtitle, stepLbl, bS, bX, bPro, statusLbl, progTrack, summaryLbl, detailsBox, runBtn, applyBtn, closeBtn });
+        Controls.AddRange(new Control[] { title, dbLbl, bS, bX, bPro, statusLbl, progTrack, cardsView, diagLbl, detailsBox, runBtn, applyBtn, applyRefBtn, shareBtn, closeBtn });
         RefreshConsoleButtons();
         FormClosing += delegate { cancelled = true; };
     }
 
     LeoButton MakeConsoleBtn(string id, string label, int x, int y, int w)
     {
-        var btn = new LeoButton { Text = label, Bounds = new Rectangle(x, y, w, Look.S(32)) };
+        var btn = new LeoButton { Text = label, Bounds = new Rectangle(x, y, w, Look.S(30)) };
         btn.Click += delegate
         {
             if (running || selectedConsole == id) return;
             selectedConsole = id;
             RefreshConsoleButtons();
-            if (lastReport != null)
+            if (LastReport != null)
             {
-                PcAnalyzer.BuildRecommendation(lastReport, selectedConsole);
-                RenderReport(lastReport);
+                PcAnalyzer.BuildRecommendation(LastReport, selectedConsole);
+                RenderReport(LastReport);
                 statusLbl.Text = "Recomendación recalculada al instante para «" + PcAnalyzer.ConsoleLabel(selectedConsole) + "».";
             }
             else
@@ -4375,40 +5535,27 @@ class PcTestForm : Form
 
     void RenderReport(PcAnalyzer.Report report)
     {
-        summaryLbl.ForeColor = report.VramWarning ? Look.Warn : Look.Ok;
-        summaryLbl.Text = report.Summary;
+        cardsView.Report = report;
+        cardsView.Invalidate();
+        dbLbl.Text = "Catálogo local: " + (report.BestMatch != null ? report.BestMatch.DbCount : BenchDb.Count()) + " PCs probados · 100 % offline";
+
+        bool canRef = report.BestMatch != null && report.BestMatch.CanApply;
+        applyRefBtn.Enabled = canRef;
+        applyRefBtn.On = canRef;
+        applyRefBtn.Invalidate();
+
         var sb = new StringBuilder();
-        sb.AppendLine("HARDWARE DETECTADO");
-        sb.AppendLine("  CPU:      " + report.CpuName + " (" + report.CpuThreads + " hilos · nivel " + report.CpuTier + ")");
-        sb.AppendLine("  Score:    1 hilo " + report.CpuSingleScore.ToString("0") + " it/s · multi " + report.CpuMultiScore.ToString("0") + " it/s");
-        sb.AppendLine("  GPU:      " + report.GpuName + (report.VramGb > 0 ? " (" + report.VramGb.ToString("0.0") + " GB VRAM)" : ""));
-        sb.AppendLine("  RAM:      " + report.RamTotalGb.ToString("0.0") + " GB total (" + report.RamAvailGb.ToString("0.0") + " GB disponibles)");
-        sb.AppendLine("  Disco:    " + report.DiskTier + (report.DiskReadMbSec > 0 ? " (~" + report.DiskReadMbSec.ToString("0") + " MB/s lectura; caché de Windows puede influir)" : "") + (report.DiskDetail != "" ? " [" + report.DiskDetail + "]" : ""));
-        if (report.CacheDiskTier != "")
-        {
-            bool bcpackZero = report.RecDstorageCacheGb == "0";
-            string cacheHint = bcpackZero ? " → BCPack 0 GB (anti-tirones HDD)" : " → BCPack Auto (16 GB SSD)";
-            sb.AppendLine("  Caché:    " + report.CacheDiskTier + (report.CacheDriveLabel != "" ? " [" + report.CacheDriveLabel + "]" : "") + cacheHint);
-        }
-        sb.AppendLine("  Monitor:  " + report.ScreenW + "×" + report.ScreenH + " @ " + report.ScreenHz + " Hz");
-        sb.AppendLine();
-        sb.AppendLine("CONFIGURACIÓN RECOMENDADA PARA " + PcAnalyzer.ConsoleLabel(report.TargetConsole).ToUpperInvariant() + " (BETA)");
-        sb.AppendLine("  Consola objetivo:    " + PcAnalyzer.ConsoleLabel(report.RecConsole));
-        sb.AppendLine("  Preset NoHope:       " + report.RecPresetLabel);
-        sb.AppendLine("  Reescalador:         " + report.RecUpscaler.ToUpperInvariant() + " (" + Preset.ModeName(report.RecUpscalerMode) + ")");
-        sb.AppendLine("  Frame Generation:    " + report.RecFrameGen + " (" + report.RecFrameGenEngine.ToUpperInvariant() + ") · Reflex: " + report.RecReflex);
-        if (report.TargetConsole == Ps5Pro.Id)
-            sb.AppendLine("  Ray Reconstruction:  " + (report.RecRayReconstruction == "on" ? "Activado (DLSS RR)" : "Desactivado"));
-        sb.AppendLine("  Texturas / Tope FPS: " + report.RecTextureDetail + " / " + report.RecFrameRate + " FPS");
-        if (report.RecDrawScale != "default")
-            sb.AppendLine("  Mundo (CPU):         Dibujado " + report.RecDrawScale + " · Peatones " + report.RecCrowdDensity + " · Tráfico " + report.RecTrafficDensity);
-        sb.AppendLine("  Audio estable:       " + (report.RecSteadierSound == "1" ? "Activado (evita distorsión DualSense)" : "Por defecto"));
-        sb.AppendLine();
-        sb.AppendLine("DIAGNÓSTICO");
+        sb.AppendLine("Resumen: " + report.Summary);
+        sb.AppendLine("Medición: CPU 1 hilo " + report.CpuSingleScore.ToString("0") + " it/s · multi " + report.CpuMultiScore.ToString("0") + " it/s"
+            + (report.DiskReadMbSec > 0 ? " · lectura disco ~" + report.DiskReadMbSec.ToString("0") + " MB/s" : "")
+            + (report.GameFreeGb > 0 ? " · libre juego " + report.GameFreeGb.ToString("0.0") + " GB" : "")
+            + (report.CacheFreeGb > 0 ? " · libre caché " + report.CacheFreeGb.ToString("0.0") + " GB" : ""));
         foreach (string note in report.Notes) sb.AppendLine("  • " + note);
-        sb.AppendLine();
-        sb.AppendLine("Puedes cambiar el perfil de consola arriba para comparar al instante sin repetir el test.");
-        sb.AppendLine("Al pulsar «Aplicar recomendación» los ajustes se cargan en el panel para revisarlos antes de guardar.");
+        if (report.BestMatch != null && report.BestMatch.Entry != null)
+        {
+            sb.AppendLine("Referencia aplicada al comparar: [" + report.BestMatch.Entry.Id + "] (" + report.BestMatch.Score + " %, " + report.BestMatch.TierLabel + ")");
+            foreach (string dl in report.BestMatch.DiffLines) sb.AppendLine("  • " + dl);
+        }
         detailsBox.Text = sb.ToString();
     }
 
@@ -4416,15 +5563,19 @@ class PcTestForm : Form
     {
         running = true;
         cancelled = false;
-        lastReport = null;
+        LastReport = null;
         string target = selectedConsole;
         RefreshConsoleButtons();
         runBtn.Enabled = false;
         applyBtn.Enabled = false;
         applyBtn.Main = false;
         applyBtn.Invalidate();
-        summaryLbl.Text = "";
-        detailsBox.Text = "Ejecutando pruebas rápidas de CPU, memoria y disco para «" + PcAnalyzer.ConsoleLabel(target) + "»…\r\n";
+        applyRefBtn.Enabled = false;
+        applyRefBtn.On = false;
+        applyRefBtn.Invalidate();
+        cardsView.Report = null;
+        cardsView.Invalidate();
+        detailsBox.Text = "Ejecutando pruebas rápidas de CPU, memoria, discos y comparación local para «" + PcAnalyzer.ConsoleLabel(target) + "»…\r\n";
         var t = new Thread(() =>
         {
             PcAnalyzer.Report report = null;
@@ -4446,7 +5597,7 @@ class PcTestForm : Form
                             statusLbl.Text = "Error en el análisis: " + (error ?? "desconocido");
                             return;
                         }
-                        lastReport = report;
+                        LastReport = report;
                         runBtn.Text = "Repetir test";
                         runBtn.Main = false;
                         runBtn.Invalidate();
@@ -4461,6 +5612,470 @@ class PcTestForm : Form
         }) { IsBackground = true };
         t.Start();
     }
+}
+
+// Modal Opt-in: compartir ficha 100 % anónima (Discord/WhatsApp, Escritorio .json o GitHub Issue).
+class ShareBenchForm : Form
+{
+    readonly PcAnalyzer.Report report;
+    readonly string presetId;
+    readonly TextBox fpsBox, vramBox, previewBox;
+    readonly Picker stutterBox;
+    readonly CheckBox consentChk;
+    readonly LeoButton copyBtn, saveBtn, issueBtn;
+    readonly Label toastLbl;
+    BenchDb.Entry currentEntry;
+    string currentSnippet = "";
+    bool sanitizing, metricsValid;
+
+    public ShareBenchForm(PcAnalyzer.Report report, string presetId)
+    {
+        this.report = report;
+        this.presetId = presetId ?? "";
+
+        Text = "NoHope — Aportar mi ficha anónima (Opt-in)";
+        Font = Look.Body;
+        BackColor = Look.Bg;
+        ForeColor = Look.Ink;
+        FormBorderStyle = FormBorderStyle.FixedDialog;
+        MaximizeBox = false; MinimizeBox = false;
+        StartPosition = FormStartPosition.CenterParent;
+        AutoScaleMode = AutoScaleMode.None;
+        Rectangle area = Screen.FromPoint(Cursor.Position).WorkingArea;
+        int wantW = Look.S(760), wantH = Look.S(586);
+        ClientSize = new Size(Math.Min(wantW, Math.Max(Look.S(500), area.Width - Look.S(40))), Math.Min(wantH, Math.Max(Look.S(420), area.Height - Look.S(60))));
+        if (ClientSize.Width < wantW || ClientSize.Height < wantH) { AutoScroll = true; AutoScrollMinSize = new Size(wantW, wantH); Look.DarkScroll(this); }
+
+        int pad = Look.S(20), innerW = Look.S(720);
+        var title = new Label
+        {
+            Text = "Aportar mi ficha anónima (Opt-in)", Font = Look.Title, ForeColor = Look.HeaderInk,
+            Bounds = new Rectangle(pad, Look.S(12), innerW, Look.S(34)), UseMnemonic = false,
+        };
+        var sub = new Label
+        {
+            Text = "100 % voluntario y sin envíos ocultos. Revisa tu ficha antes de copiarla, guardarla o abrir GitHub.",
+            Font = Look.Body, ForeColor = Look.Muted,
+            Bounds = new Rectangle(pad, Look.S(48), innerW, Look.S(22)), UseMnemonic = false,
+        };
+
+        // Paneles de privacidad (Sí / Nunca)
+        var privPanel = new Panel { Bounds = new Rectangle(pad, Look.S(76), innerW, Look.S(84)), BackColor = Look.Bg };
+        privPanel.Paint += (s, e) =>
+        {
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            int gGap = Look.S(10), hw = (privPanel.Width - gGap) / 2;
+            var rOk = new RectangleF(0, 0, hw, privPanel.Height - 1);
+            var rNo = new RectangleF(hw + gGap, 0, privPanel.Width - hw - gGap, privPanel.Height - 1);
+            Look.Box(e.Graphics, rOk, Look.S(8), Color.FromArgb(18, 34, 25), Look.Ok, 1);
+            Look.Box(e.Graphics, rNo, Look.S(8), Color.FromArgb(40, 19, 25), Look.Danger, 1);
+            using (var hb = Look.Letter(11f, FontStyle.Bold, "Segoe UI Semibold"))
+            using (var tx = Look.Letter(10.5f, FontStyle.Regular, "Segoe UI"))
+            {
+                int ox = (int)rOk.X + Look.S(10), ow = (int)rOk.Width - Look.S(20);
+                int nx = (int)rNo.X + Look.S(10), nw = (int)rNo.Width - Look.S(20);
+                Look.Line(e.Graphics, "SÍ SE INCLUYE (solo hardware y métricas)", hb, Look.Ok, new Rectangle(ox, Look.S(8), ow, Look.S(18)));
+                Look.Line(e.Graphics, "• CPU, hilos, score 1T, GPU, VRAM y RAM total", tx, Look.Ink, new Rectangle(ox, Look.S(28), ow, Look.S(16)));
+                Look.Line(e.Graphics, "• Tipo SSD/HDD, rango espacio libre y preset", tx, Look.Ink, new Rectangle(ox, Look.S(45), ow, Look.S(16)));
+                Look.Line(e.Graphics, "• FPS reales y VRAM (GB) vistos en el overlay F9", tx, Look.Muted, new Rectangle(ox, Look.S(62), ow, Look.S(16)));
+
+                Look.Line(e.Graphics, "NUNCA SE INCLUYE (bloqueado por diseño)", hb, Look.Danger, new Rectangle(nx, Look.S(8), nw, Look.S(18)));
+                Look.Line(e.Graphics, "• Ni tu usuario de Windows ni nombre del PC", tx, Look.Ink, new Rectangle(nx, Look.S(28), nw, Look.S(16)));
+                Look.Line(e.Graphics, "• Ni rutas (C:\\Users\\...), IP ni series de disco", tx, Look.Ink, new Rectangle(nx, Look.S(45), nw, Look.S(16)));
+                Look.Line(e.Graphics, "• Ni partidas guardadas ni conexiones ocultas", tx, Look.Muted, new Rectangle(nx, Look.S(62), nw, Look.S(16)));
+            }
+        };
+
+        // Fila obligatoria de resultados F9 (solo números, no en blanco, desplegable estilizado Picker)
+        int y = privPanel.Bottom + Look.S(14);
+        var f9Lbl = new Label { Text = "Datos F9 (obligatorio):", Font = Look.OptFont, ForeColor = Look.HeaderInk, Bounds = new Rectangle(pad, y + Look.S(3), Look.S(180), Look.S(22)), UseMnemonic = false };
+        var lFps = new Label { Text = "FPS reales:", Font = Look.Small, ForeColor = Look.Muted, Bounds = new Rectangle(pad + Look.S(184), y + Look.S(4), Look.S(72), Look.S(20)), UseMnemonic = false };
+        fpsBox = new TextBox { Text = "", MaxLength = 6, BackColor = Look.Surface, ForeColor = Look.Ink, BorderStyle = BorderStyle.FixedSingle, Bounds = new Rectangle(pad + Look.S(258), y + Look.S(1), Look.S(64), Look.S(24)) };
+        var lVram = new Label { Text = "VRAM (GB):", Font = Look.Small, ForeColor = Look.Muted, Bounds = new Rectangle(pad + Look.S(334), y + Look.S(4), Look.S(76), Look.S(20)), UseMnemonic = false };
+        vramBox = new TextBox { Text = "", MaxLength = 5, BackColor = Look.Surface, ForeColor = Look.Ink, BorderStyle = BorderStyle.FixedSingle, Bounds = new Rectangle(pad + Look.S(412), y + Look.S(1), Look.S(60), Look.S(24)) };
+        var lStut = new Label { Text = "Tirones:", Font = Look.Small, ForeColor = Look.Muted, Bounds = new Rectangle(pad + Look.S(484), y + Look.S(4), Look.S(58), Look.S(20)), UseMnemonic = false };
+        stutterBox = new Picker { Bounds = new Rectangle(pad + Look.S(544), y - Look.S(2), Look.S(176), Look.S(28)), ShowArrows = true };
+        stutterBox.SetItems(new[] { "ninguno", "leves", "fuertes" }, "ninguno");
+
+        fpsBox.KeyPress += (s, e) => FilterNumericKey(fpsBox, e);
+        vramBox.KeyPress += (s, e) => FilterNumericKey(vramBox, e);
+        fpsBox.TextChanged += delegate { SanitizeNumericText(fpsBox); RefreshPreview(); };
+        vramBox.TextChanged += delegate { SanitizeNumericText(vramBox); RefreshPreview(); };
+        stutterBox.Changed += delegate { RefreshPreview(); };
+
+        y += Look.S(36);
+        var prevLbl = new Label { Text = "VISTA PREVIA LITERAL DE TU FICHA ANÓNIMA", Font = Look.Small, ForeColor = Look.HeaderInk, Bounds = new Rectangle(pad, y, innerW, Look.S(16)), UseMnemonic = false };
+        y += Look.S(18);
+        previewBox = new TextBox
+        {
+            Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, BorderStyle = BorderStyle.None,
+            BackColor = Look.Raised, ForeColor = Look.Ink, Font = Look.Letter(11.5f, FontStyle.Regular, "Consolas", "Segoe UI"),
+            Bounds = new Rectangle(pad, y, innerW, Look.S(164)),
+        };
+        Look.DarkScroll(previewBox);
+
+        y = previewBox.Bottom + Look.S(10);
+        consentChk = new CheckBox
+        {
+            Text = "Revisé la vista previa de arriba: no contiene mi usuario, rutas ni datos privados y quiero exportarla voluntariamente.",
+            Font = Look.Body, ForeColor = Look.Ink, BackColor = Look.Bg,
+            Bounds = new Rectangle(pad, y, innerW, Look.S(26)),
+        };
+        consentChk.CheckedChanged += delegate { UpdateButtons(); };
+
+        y += Look.S(34);
+        copyBtn = new LeoButton { Text = "Copiar para Discord / WhatsApp", Enabled = false, Bounds = new Rectangle(pad, y, Look.S(230), Look.S(34)) };
+        saveBtn = new LeoButton { Text = "Guardar en Escritorio (.json)", Enabled = false, Bounds = new Rectangle(pad + Look.S(240), y, Look.S(212), Look.S(34)) };
+        issueBtn = new LeoButton { Text = "Abrir Issue en GitHub", Enabled = false, Bounds = new Rectangle(pad + Look.S(462), y, Look.S(162), Look.S(34)) };
+        var closeBtn = new LeoButton { Text = "Cerrar", Bounds = new Rectangle(pad + innerW - Look.S(86), y, Look.S(86), Look.S(34)) };
+
+        copyBtn.Click += delegate
+        {
+            if (!metricsValid) { ShowToast("Completa FPS reales (5–300) y VRAM (2–64 GB) con solo números.", Look.Warn); return; }
+            try
+            {
+                Clipboard.SetText(currentSnippet);
+                ShowToast("¡Copiado! Solo haz Ctrl+V en tu grupo de Discord o WhatsApp.", Look.Ok);
+            }
+            catch (Exception ex) { ShowToast("No se pudo copiar al portapapeles: " + ex.Message, Look.Danger); }
+        };
+        saveBtn.Click += delegate
+        {
+            if (!metricsValid) { ShowToast("Completa FPS reales (5–300) y VRAM (2–64 GB) con solo números.", Look.Warn); return; }
+            try
+            {
+                string desk = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+                string slug = Regex.Replace((currentEntry.GpuLabel ?? "pc").ToLowerInvariant(), @"[^a-z0-9]+", "-").Trim('-');
+                if (slug == "") slug = "pc";
+                string path = Path.Combine(desk, "nohope-ficha-" + slug + ".json");
+                string json = BenchDb.SerializeEntry(currentEntry, "");
+                Program.AtomicWriteBytes(path, new UTF8Encoding(false).GetBytes(json + "\r\n"), false);
+                ShowToast("Guardado en Escritorio: " + Path.GetFileName(path), Look.Ok);
+                try { Process.Start("explorer.exe", "/select,\"" + path + "\""); } catch { }
+            }
+            catch (Exception ex) { ShowToast("No se pudo guardar en Escritorio: " + ex.Message, Look.Danger); }
+        };
+        issueBtn.Click += delegate
+        {
+            if (!metricsValid) { ShowToast("Completa FPS reales (5–300) y VRAM (2–64 GB) con solo números.", Look.Warn); return; }
+            try
+            {
+                string url = BenchDb.BuildGitHubIssueUrl(currentEntry, currentSnippet);
+                Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+                ShowToast("Issue prellenado abierto en tu navegador (solo se publica si pulsas Submit).", Look.Ok);
+            }
+            catch (Exception ex) { ShowToast("No se pudo abrir el navegador: " + ex.Message, Look.Danger); }
+        };
+        closeBtn.Click += delegate { Close(); };
+
+        toastLbl = new Label { Text = "", Font = Look.Small, ForeColor = Look.Warn, Bounds = new Rectangle(pad, y + Look.S(40), innerW, Look.S(22)), UseMnemonic = false };
+
+        Controls.AddRange(new Control[] { title, sub, privPanel, f9Lbl, lFps, fpsBox, lVram, vramBox, lStut, stutterBox, prevLbl, previewBox, consentChk, copyBtn, saveBtn, issueBtn, closeBtn, toastLbl });
+        RefreshPreview();
+    }
+
+    protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); Look.DarkTitle(this); }
+
+    static void FilterNumericKey(TextBox box, KeyPressEventArgs e)
+    {
+        if (char.IsControl(e.KeyChar) || char.IsDigit(e.KeyChar)) return;
+        if (e.KeyChar == '.' || e.KeyChar == ',')
+        {
+            string remaining = box.Text.Remove(box.SelectionStart, box.SelectionLength);
+            if (remaining.IndexOf('.') < 0 && remaining.IndexOf(',') < 0 && remaining.Length > 0) return;
+        }
+        e.Handled = true;
+    }
+
+    void SanitizeNumericText(TextBox box)
+    {
+        if (sanitizing) return;
+        string raw = box.Text ?? "";
+        var sb = new StringBuilder(raw.Length);
+        bool hasSep = false;
+        foreach (char c in raw)
+        {
+            if (char.IsDigit(c)) sb.Append(c);
+            else if ((c == '.' || c == ',') && !hasSep && sb.Length > 0) { sb.Append('.'); hasSep = true; }
+        }
+        string clean = sb.ToString();
+        if (clean == raw) return;
+        sanitizing = true;
+        int pos = Math.Min(box.SelectionStart, clean.Length);
+        box.Text = clean;
+        box.SelectionStart = pos;
+        sanitizing = false;
+    }
+
+    void RefreshPreview()
+    {
+        double fps = 0, vram = 0;
+        string fpsRaw = (fpsBox.Text ?? "").Trim().Replace(',', '.');
+        string vramRaw = (vramBox.Text ?? "").Trim().Replace(',', '.');
+        bool fpsOk = fpsRaw != "" && double.TryParse(fpsRaw, NumberStyles.Float, CultureInfo.InvariantCulture, out fps) && !double.IsNaN(fps) && !double.IsInfinity(fps) && fps >= 5 && fps <= 300;
+        bool vramOk = vramRaw != "" && double.TryParse(vramRaw, NumberStyles.Float, CultureInfo.InvariantCulture, out vram) && !double.IsNaN(vram) && !double.IsInfinity(vram) && vram >= 2 && vram <= 64;
+        if (!fpsOk) fps = 0;
+        if (!vramOk) vram = 0;
+        metricsValid = fpsOk && vramOk;
+
+        Color badBg = Color.FromArgb(46, 20, 28);
+        fpsBox.BackColor = fpsOk ? Look.Surface : badBg;
+        vramBox.BackColor = vramOk ? Look.Surface : badBg;
+
+        if (!metricsValid)
+            ShowToast("Obligatorio (solo números): ingresa FPS reales (5–300) y VRAM usada en GB (2–64).", Look.Warn);
+        else if (toastLbl.ForeColor == Look.Warn)
+            toastLbl.Text = "";
+
+        string stut = string.IsNullOrEmpty(stutterBox.Value) ? "ninguno" : stutterBox.Value;
+        currentEntry = BenchDb.BuildUserEntry(report, presetId, fps, vram, stut);
+        currentSnippet = BenchDb.BuildSnippet(currentEntry);
+        previewBox.Text = currentSnippet;
+        UpdateButtons();
+    }
+
+    void UpdateButtons()
+    {
+        bool ok = consentChk.Checked && metricsValid;
+        copyBtn.Enabled = ok; copyBtn.Main = ok; copyBtn.Invalidate();
+        saveBtn.Enabled = ok; saveBtn.On = ok; saveBtn.Invalidate();
+        issueBtn.Enabled = ok; issueBtn.Invalidate();
+    }
+
+    void ShowToast(string msg, Color color) { toastLbl.ForeColor = color; toastLbl.Text = msg; }
+}
+
+// Flujo de curación para FR4NK1E y AndyRCC: valida aportes de Discord, .json o VIrage y los integra en benchmarks-db.json.
+class CuratorForm : Form
+{
+    readonly TextBox inputBox, resultBox;
+    readonly ListBox dbList;
+    readonly CheckBox syncDevChk;
+    readonly LeoButton addBtn, delBtn;
+    readonly Label statusLbl;
+    BenchDb.Entry validated;
+    List<BenchDb.Entry> entries = new List<BenchDb.Entry>();
+
+    public CuratorForm()
+    {
+        Text = "NoHope — Curador de catálogo (benchmarks-db.json)";
+        Font = Look.Body;
+        BackColor = Look.Bg;
+        ForeColor = Look.Ink;
+        FormBorderStyle = FormBorderStyle.FixedDialog;
+        MaximizeBox = false; MinimizeBox = false;
+        StartPosition = FormStartPosition.CenterParent;
+        AutoScaleMode = AutoScaleMode.None;
+        Rectangle area = Screen.FromPoint(Cursor.Position).WorkingArea;
+        int wantW = Look.S(860), wantH = Look.S(660);
+        ClientSize = new Size(Math.Min(wantW, Math.Max(Look.S(520), area.Width - Look.S(36))), Math.Min(wantH, Math.Max(Look.S(440), area.Height - Look.S(56))));
+        if (ClientSize.Width < wantW || ClientSize.Height < wantH) { AutoScroll = true; AutoScrollMinSize = new Size(wantW, wantH); Look.DarkScroll(this); }
+
+        int pad = Look.S(20), innerW = Look.S(820);
+        var title = new Label
+        {
+            Text = "Curador del catálogo de PCs probados", Font = Look.Title, ForeColor = Look.HeaderInk,
+            Bounds = new Rectangle(pad, Look.S(10), innerW, Look.S(34)), UseMnemonic = false,
+        };
+        var sub = new Label
+        {
+            Text = "Pega un bloque [NOHOPE-BENCH-V1] de Discord/WhatsApp, carga un archivo .json o importa una corrida completa de VIrage para validar e integrar.",
+            Font = Look.Body, ForeColor = Look.Muted, Bounds = new Rectangle(pad, Look.S(46), innerW, Look.S(22)), UseMnemonic = false,
+        };
+
+        int y = Look.S(76);
+        var pasteBtn = new LeoButton { Text = "Pegar portapapeles", Bounds = new Rectangle(pad, y, Look.S(152), Look.S(30)) };
+        var loadJsonBtn = new LeoButton { Text = "Cargar .json…", Bounds = new Rectangle(pad + Look.S(160), y, Look.S(126), Look.S(30)) };
+        var virageBtn = new LeoButton { Text = "Importar carpeta VIrage…", Bounds = new Rectangle(pad + Look.S(294), y, Look.S(198), Look.S(30)) };
+        var clearBtn = new LeoButton { Text = "Limpiar", Bounds = new Rectangle(pad + Look.S(500), y, Look.S(84), Look.S(30)) };
+        var valBtn = new LeoButton { Text = "Validar y previsualizar", Main = true, Bounds = new Rectangle(pad + innerW - Look.S(190), y, Look.S(190), Look.S(30)) };
+
+        y += Look.S(38);
+        int halfW = (innerW - Look.S(12)) / 2;
+        var inLbl = new Label { Text = "ENTRADA RECIBIDA (Discord / JSON)", Font = Look.Small, ForeColor = Look.HeaderInk, Bounds = new Rectangle(pad, y, halfW, Look.S(16)), UseMnemonic = false };
+        var outLbl = new Label { Text = "RESULTADO DEL VALIDADOR → benchmarks-db.json", Font = Look.Small, ForeColor = Look.HeaderInk, Bounds = new Rectangle(pad + halfW + Look.S(12), y, halfW, Look.S(16)), UseMnemonic = false };
+
+        y += Look.S(18);
+        inputBox = new TextBox
+        {
+            Multiline = true, ScrollBars = ScrollBars.Vertical, BorderStyle = BorderStyle.FixedSingle,
+            BackColor = Look.Raised, ForeColor = Look.Ink, Font = Look.Letter(11f, FontStyle.Regular, "Consolas", "Segoe UI"),
+            Bounds = new Rectangle(pad, y, halfW, Look.S(230)),
+        };
+        resultBox = new TextBox
+        {
+            Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, BorderStyle = BorderStyle.FixedSingle,
+            BackColor = Look.Raised, ForeColor = Look.Muted, Font = Look.Letter(11f, FontStyle.Regular, "Consolas", "Segoe UI"),
+            Bounds = new Rectangle(pad + halfW + Look.S(12), y, halfW, Look.S(230)),
+            Text = "Pulsa «Validar y previsualizar» o «Importar carpeta VIrage…» para verificar rangos físicos y privacidad antes de agregar.",
+        };
+        Look.DarkScroll(inputBox);
+        Look.DarkScroll(resultBox);
+
+        y = inputBox.Bottom + Look.S(10);
+        addBtn = new LeoButton { Text = "Agregar a benchmarks-db.json", Enabled = false, Bounds = new Rectangle(pad, y, Look.S(232), Look.S(34)) };
+        syncDevChk = new CheckBox
+        {
+            Text = "Sincronizar también con main-loader\\benchmarks-db.json (repo)",
+            Font = Look.Small, ForeColor = Look.Muted, BackColor = Look.Bg,
+            Checked = BenchDb.DevDbPath != null, Visible = BenchDb.DevDbPath != null,
+            Bounds = new Rectangle(pad + Look.S(244), y + Look.S(6), Look.S(430), Look.S(22)),
+        };
+
+        y += Look.S(44);
+        var listLbl = new Label { Text = "ENTRADAS ACTUALES EN benchmarks-db.json", Font = Look.Small, ForeColor = Look.HeaderInk, Bounds = new Rectangle(pad, y, Look.S(420), Look.S(16)), UseMnemonic = false };
+        y += Look.S(18);
+        dbList = new ListBox
+        {
+            BackColor = Look.Raised, ForeColor = Look.Ink, BorderStyle = BorderStyle.FixedSingle,
+            Font = Look.Letter(11f, FontStyle.Regular, "Consolas", "Segoe UI"),
+            Bounds = new Rectangle(pad, y, innerW, Look.S(110)),
+        };
+
+        int botY = dbList.Bottom + Look.S(10);
+        delBtn = new LeoButton { Text = "Eliminar seleccionada", Bounds = new Rectangle(pad, botY, Look.S(172), Look.S(32)) };
+        statusLbl = new Label { Text = "", Font = Look.Small, ForeColor = Look.Ok, Bounds = new Rectangle(pad + Look.S(184), botY + Look.S(6), innerW - Look.S(290), Look.S(22)), UseMnemonic = false };
+        var closeBtn = new LeoButton { Text = "Cerrar", Bounds = new Rectangle(pad + innerW - Look.S(96), botY, Look.S(96), Look.S(32)) };
+
+        pasteBtn.Click += delegate
+        {
+            try { if (Clipboard.ContainsText()) { inputBox.Text = Clipboard.GetText(); RunValidate(); } }
+            catch { }
+        };
+        loadJsonBtn.Click += delegate
+        {
+            using (var dlg = new OpenFileDialog { Filter = "Fichas JSON (*.json)|*.json|Todos (*.*)|*.*", Title = "Cargar ficha anónima" })
+                if (dlg.ShowDialog(this) == DialogResult.OK)
+                {
+                    try { inputBox.Text = File.ReadAllText(dlg.FileName, Encoding.UTF8); RunValidate(); }
+                    catch (Exception ex) { SetStatus("No se pudo leer el archivo: " + ex.Message, Look.Danger); }
+                }
+        };
+        virageBtn.Click += delegate
+        {
+            using (var dlg = new FolderBrowserDialog { Description = "Elige la carpeta de una corrida de VIrage (con run.json y victory.log)" })
+                if (dlg.ShowDialog(this) == DialogResult.OK)
+                {
+                    BenchDb.Entry imp;
+                    List<string> chks;
+                    bool ok = BenchDb.ImportVirageFolder(dlg.SelectedPath, out imp, out chks);
+                    ShowValidation(ok, imp, chks);
+                    if (ok && imp != null) inputBox.Text = BenchDb.SerializeEntry(imp, "");
+                }
+        };
+        clearBtn.Click += delegate
+        {
+            inputBox.Text = "";
+            validated = null;
+            addBtn.Enabled = false; addBtn.On = false; addBtn.Invalidate();
+            resultBox.Text = "";
+            SetStatus("", Look.Muted);
+        };
+        valBtn.Click += delegate { RunValidate(); };
+        addBtn.Click += delegate
+        {
+            if (validated == null) return;
+            try
+            {
+                string targetPath = File.Exists(BenchDb.DbPath) ? BenchDb.DbPath : BenchDb.DevDbPath;
+                entries = BenchDb.LoadStrict(targetPath);
+                int idx = entries.FindIndex(x => x.Id.Equals(validated.Id, StringComparison.OrdinalIgnoreCase));
+                if (idx >= 0)
+                {
+                    if (MessageBox.Show("Ya existe la entrada «" + validated.Id + "» (" + entries[idx].Source + "). ¿Reemplazarla?", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+                        return;
+                    entries[idx] = validated;
+                }
+                else entries.Add(validated);
+                BenchDb.SaveAll(entries, syncDevChk.Visible && syncDevChk.Checked);
+                ReloadList();
+                SetStatus("Entrada «" + validated.Id + "» guardada (" + entries.Count + " total en catálogo).", Look.Ok);
+            }
+            catch (Exception ex)
+            {
+                SetStatus("Operación cancelada para proteger benchmarks-db.json: " + ex.Message, Look.Danger);
+                MessageBox.Show("No se modificó benchmarks-db.json porque el archivo actual tiene un error de lectura/JSON:\n\n" + ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        };
+        delBtn.Click += delegate
+        {
+            int idx = dbList.SelectedIndex;
+            if (idx < 0 || idx >= entries.Count) return;
+            string id = entries[idx].Id;
+            if (MessageBox.Show("¿Eliminar la entrada «" + id + "» del catálogo?", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+            try
+            {
+                string targetPath = File.Exists(BenchDb.DbPath) ? BenchDb.DbPath : BenchDb.DevDbPath;
+                entries = BenchDb.LoadStrict(targetPath);
+                int realIdx = entries.FindIndex(x => x.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
+                if (realIdx < 0) { ReloadList(); return; }
+                entries.RemoveAt(realIdx);
+                BenchDb.SaveAll(entries, syncDevChk.Visible && syncDevChk.Checked);
+                ReloadList();
+                SetStatus("Entrada «" + id + "» eliminada.", Look.Warn);
+            }
+            catch (Exception ex)
+            {
+                SetStatus("Operación cancelada para proteger benchmarks-db.json: " + ex.Message, Look.Danger);
+                MessageBox.Show("No se modificó benchmarks-db.json porque el archivo actual tiene un error de lectura/JSON:\n\n" + ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        };
+        closeBtn.Click += delegate { Close(); };
+
+        Controls.AddRange(new Control[] { title, sub, pasteBtn, loadJsonBtn, virageBtn, clearBtn, valBtn, inLbl, outLbl, inputBox, resultBox, addBtn, syncDevChk, listLbl, dbList, delBtn, statusLbl, closeBtn });
+        ReloadList();
+    }
+
+    protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); Look.DarkTitle(this); }
+
+    void RunValidate()
+    {
+        BenchDb.Entry parsed;
+        List<string> chks;
+        bool ok = BenchDb.ParseCuratorText(inputBox.Text, out parsed, out chks);
+        ShowValidation(ok, parsed, chks);
+    }
+
+    void ShowValidation(bool ok, BenchDb.Entry entry, List<string> checks)
+    {
+        validated = ok ? entry : null;
+        addBtn.Enabled = ok;
+        addBtn.On = ok;
+        addBtn.Invalidate();
+        var sb = new StringBuilder();
+        foreach (string c in checks) sb.AppendLine(c);
+        if (ok && entry != null)
+        {
+            sb.AppendLine();
+            sb.AppendLine(BenchDb.SerializeEntry(entry, ""));
+            SetStatus("Validación correcta. Pulsa «Agregar a benchmarks-db.json».", Look.Ok);
+        }
+        else
+        {
+            SetStatus("Rechazado por el validador. Revisa los avisos.", Look.Danger);
+        }
+        resultBox.Text = sb.ToString();
+    }
+
+    void ReloadList()
+    {
+        dbList.Items.Clear();
+        try
+        {
+            string targetPath = File.Exists(BenchDb.DbPath) ? BenchDb.DbPath : BenchDb.DevDbPath;
+            entries = BenchDb.LoadStrict(targetPath);
+        }
+        catch (Exception ex)
+        {
+            entries = new List<BenchDb.Entry>();
+            SetStatus("AVISO: benchmarks-db.json tiene error de JSON (" + ex.Message + "). Corrígelo antes de guardar.", Look.Danger);
+        }
+        foreach (BenchDb.Entry e in entries)
+            dbList.Items.Add("[" + e.Source + "] " + e.Id + " — " + e.CpuLabel + " + " + e.GpuLabel + " (" + e.VramGb.ToString("0") + " GB · " + e.CacheStorage.ToUpperInvariant() + ") · " + e.AvgFps.ToString("0.0") + " FPS");
+        delBtn.Enabled = entries.Count > 0;
+    }
+
+    void SetStatus(string msg, Color c) { statusLbl.ForeColor = c; statusLbl.Text = msg; }
 }
 
 // La cabecera del inicio: el dibujo, el estado y la gráfica.
@@ -4831,7 +6446,7 @@ class PanelForm : Form
         hero.AccessibleName = hero.Text + ". " + hero.Detail + ". " + hero.Note;
         hero.Invalidate();
         folder.Text = gameDir == "" ? "Elige la carpeta que tiene " + Program.GameExe + "." : gameDir;
-        found.Text = gameDir == "" ? "" : error ?? (missing.Length > 0 ? "Faltan archivos del juego: " + string.Join(", ", missing) + ". Vuelve a copiarlo." : "Juego encontrado.");
+        found.Text = gameDir == "" ? "" : error ?? (missing.Length > 0 ? "Faltan archivos del juego: " + string.Join(", ", missing) + ". Vuelve a copiarlo." : "Juego encontrado · Base local: " + BenchDb.Count() + " PCs probados.");
         browse.Text = gameDir == "" ? "Elegir carpeta" : "Cambiar carpeta";
         browse.On = error != null;
         found.ForeColor = error == null && missing.Length == 0 ? Look.Ok : Look.Danger;
@@ -5053,12 +6668,14 @@ class PanelForm : Form
         page.List.Add(new Row { Group = "Presets de 1 clic (NoHope)", Control = Strip(p12gb, pCpu) });
         page.List.Add(new Row { Group = "Presets de 1 clic (NoHope)", Control = Strip(pFast, pVram8, pReset) });
 
-        // Fila 3: Test de PC (BETA) y Precompilar Shaders
-        LeoButton pcTestBtn = Btn("Test de PC (BETA)", 186, delegate { RunPcTest(); });
+        // Fila 3: Test de PC (BETA), Banco Opt-in y Precompilar Shaders
+        LeoButton pcTestBtn = Btn("Test de PC (BETA)", 172, delegate { RunPcTest(); });
         pcTestBtn.On = true;
+        LeoButton sharePcBtn = Btn("Aportar mi PC (opt-in)", 186, delegate { RunSharePc(); });
+        LeoButton curateBtn = Btn("Curar catálogo", 136, delegate { RunCurator(); });
         LeoButton prepFullBtn = Btn("Precompilar shaders (completo)", 226, delegate { RunShaderPrep("full"); });
         LeoButton prepFastBtn = Btn("Precompilar shaders (rápido)", 212, delegate { RunShaderPrep("fast"); });
-        page.List.Add(new Row { Group = "Diagnóstico y shaders", Control = Strip(pcTestBtn) });
+        page.List.Add(new Row { Group = "Diagnóstico y shaders", Control = Strip(pcTestBtn, sharePcBtn, curateBtn) });
         page.List.Add(new Row { Group = "Diagnóstico y shaders", Control = Strip(prepFullBtn, prepFastBtn) });
 
         // Controles individuales categorizados en secciones plegables para no saturar la pantalla
@@ -5391,7 +7008,7 @@ class PanelForm : Form
         if (f != null) f.Set(value);
     }
 
-    void ApplyNoHopePreset(string id)
+    bool ApplyNoHopePreset(string id)
     {
         Gpu.Adapter best = Best;
         double vramGb = best != null && best.VramGb > 0 ? best.VramGb : -1;
@@ -5400,12 +7017,12 @@ class PanelForm : Form
             if (vramGb <= 0)
             {
                 MessageBox.Show("Perfil GPU 12 GB+ omitido: no se pudo detectar la VRAM de tu GPU. Configura los valores manualmente si tienes 12 GB+.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                return;
+                return false;
             }
             if (vramGb < 11.5)
             {
                 MessageBox.Show("Perfil GPU 12 GB+ omitido: se detectaron ~" + vramGb.ToString("0.0") + " GB de VRAM. Usa «Ahorro VRAM (8 GB)» en su lugar.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                return;
+                return false;
             }
         }
 
@@ -5427,17 +7044,77 @@ class PanelForm : Form
             : "Ajustes de rendimiento restablecidos a 0.9.2.";
         busy = false;
         Touched(msg);
+        return true;
     }
+
+    PcAnalyzer.Report lastPcReport;
 
     void RunPcTest()
     {
         string liveCache = FieldVal("LARP_CACHE_DIR").Trim();
         if (liveCache == "") liveCache = Program.CacheDir();
-        using (var dlg = new PcTestForm(gameDir, liveCache, gpus, consoleNow))
+        using (var dlg = new PcTestForm(gameDir, liveCache, gpus, consoleNow, DetectNoHopePreset()))
         {
-            if (dlg.ShowDialog(this) == DialogResult.OK && dlg.Applied != null)
-                ApplyPcRecommendation(dlg.Applied);
+            DialogResult res = dlg.ShowDialog(this);
+            if (dlg.LastReport != null) lastPcReport = dlg.LastReport;
+            if (res == DialogResult.OK && dlg.Applied != null)
+            {
+                if (dlg.ApplyMatchedVariant) ApplyPcReference(dlg.Applied);
+                else ApplyPcRecommendation(dlg.Applied);
+            }
         }
+    }
+
+    void RunSharePc()
+    {
+        string liveCache = FieldVal("LARP_CACHE_DIR").Trim();
+        if (liveCache == "") liveCache = Program.CacheDir();
+        PcAnalyzer.Report snap = lastPcReport ?? PcAnalyzer.QuickSnapshot(gameDir, liveCache, gpus, consoleNow);
+        using (var dlg = new ShareBenchForm(snap, DetectNoHopePreset()))
+            dlg.ShowDialog(this);
+    }
+
+    void RunCurator()
+    {
+        using (var dlg = new CuratorForm())
+            dlg.ShowDialog(this);
+        PaintHome();
+    }
+
+    void ApplyPcReference(PcAnalyzer.Report rec)
+    {
+        if (rec == null || rec.BestMatch == null || !rec.BestMatch.CanApply || rec.BestMatch.Entry == null)
+        {
+            ApplyPcRecommendation(rec);
+            return;
+        }
+        BenchDb.Entry e = rec.BestMatch.Entry;
+        string targetPreset = noHopePresetBtns.ContainsKey(e.PresetId) ? e.PresetId : rec.RecPresetId;
+        if (targetPreset == "vram-12gb-opt" && rec.VramGb < 11.5) targetPreset = rec.RecPresetId;
+        if (!ApplyNoHopePreset(targetPreset)) return;
+        busy = true;
+        // Compuerta SSD/HDD: manda siempre la detección real de la unidad de caché local.
+        SetFieldIfExists("LARP_DSTORAGE_CACHE_GB", rec.CacheOnHdd ? "0" : "");
+        SetConsole(rec.RecConsole);
+        SetFieldIfExists("upscaler", rec.RecUpscaler);
+        SetFieldIfExists("upscaler_mode", rec.RecUpscalerMode);
+        SetFieldIfExists("frame_generation", rec.RecFrameGen);
+        SetFieldIfExists("frame_generator", rec.RecFrameGenEngine);
+        SetFieldIfExists("usar_mfg", rec.RecUseMfg);
+        SetFieldIfExists("LARP_DLSS_INT8", rec.RecDlssInt8);
+        SetFieldIfExists("reflex", rec.RecReflex);
+        SetFieldIfExists("ray_reconstruction", rec.RecRayReconstruction);
+        SetFieldIfExists("texture_detail", rec.RecTextureDetail);
+        SetFieldIfExists("draw_scale", rec.RecDrawScale);
+        SetFieldIfExists("crowd_density", rec.RecCrowdDensity);
+        SetFieldIfExists("traffic_density", rec.RecTrafficDensity);
+        SetFieldIfExists("frame_rate", rec.RecFrameRate);
+        SetFieldIfExists("audio_estable", rec.RecSteadierSound);
+        SetFieldIfExists("cerrar_al_lanzar", rec.RecCloseOnLaunch);
+        SetFieldIfExists("boost_prioridad", rec.RecBoostPriority);
+        busy = false;
+        Touched("Variante probada [" + e.Id + " · " + rec.BestMatch.Score + " %] aplicada respetando tu disco "
+            + (rec.CacheOnHdd ? "HDD" : "SSD") + ". Revisa y pulsa «Guardar».");
     }
 
     void ApplyPcRecommendation(PcAnalyzer.Report rec)

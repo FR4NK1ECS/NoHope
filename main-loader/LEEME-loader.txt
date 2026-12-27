@@ -26,7 +26,7 @@ Ejecuta el script incluido para compilar y desplegar en runtime\vodka-loader.exe
   powershell -ExecutionPolicy Bypass -File main-loader\build-main-loader.ps1
 
 O compila manualmente con el compilador incluido en Windows:
-  C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /codepage:65001 /target:winexe /platform:x64 /optimize+ /warn:4 /r:System.Windows.Forms.dll /r:System.Drawing.dll /out:..\runtime\vodka-loader.exe vodka-loader.cs
+  C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /codepage:65001 /target:winexe /platform:x64 /optimize+ /warn:4 /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll /out:..\runtime\vodka-loader.exe vodka-loader.cs
 
 
 DETECCIÓN AUTOMÁTICA DE PARTIDAS Y CACHÉ
@@ -55,8 +55,12 @@ PÁGINAS DEL PANEL
                     gráfica (postales de Leonida).
   Rendimiento       Perfiles nombrados (Crear desde fábrica / Cambiar / Renombrar
                     / Eliminar), presets de 1 clic NoHope (incluido GPU 12 GB+
-                    VRAM con guardia de seguridad >= 11.5 GiB), Test de PC (BETA),
-                    precompilar shaders y secciones plegables de controles internos.
+                    VRAM con guardia de seguridad >= 11.5 GiB), Test de PC (BETA)
+                    con catálogo local offline benchmarks-db.json (PCs similares
+                    probados), modal opt-in para aportar ficha anónima (Discord/
+                    WhatsApp, Escritorio .json o GitHub Issue), curador integrado
+                    (valida bloques Discord, .json y carpetas VIrage), precompilar
+                    shaders y secciones plegables de controles internos.
                     Los presets se ajustan a los hilos, la RAM y la VRAM del PC.
                     Si pulsaste uno en NoHope v0.1.1 o antes, vuelve a pulsarlo:
                     dejaba la caché de disco a 0, que borra lo guardado. Ahora
@@ -86,4 +90,4 @@ PÁGINAS DEL PANEL
 
 
 SHA-256 del código:
-4397C0A5AD2F7129DD16915DB1E2FA1932F7608501E73B208407FE2DA4735715  vodka-loader.cs
+EFC2F1DACBD64ACAE0CECD7C5BF3477CA7C728586977895BF70CCB6AAA376B7B  vodka-loader.cs
